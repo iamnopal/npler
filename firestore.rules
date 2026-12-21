@@ -38,9 +38,20 @@ service cloud.firestore {
         && request.auth.token.email == 'mafudinhadi12@gmail.com';
     }
 
+    function isAdminDoc() {
+      return isSignedIn()
+        && (
+          request.auth.uid == 'TlhebtexDUeTXZ3M4MNRVKcw8A02'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
     function isAdmin() {
-      return isBootstrapAdmin()
-        || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+      return isBootstrapAdmin() || isAdminDoc();
+    }
+
+    function canWrite() {
+      return isVerified() || isAdminDoc();
     }
 
     function isOptionalDate(val) {
@@ -193,7 +204,7 @@ service cloud.firestore {
     // /admins/{uid} (Read-only to self, no client writes)
     // -------------------------------------------------------------------------
     match /admins/{uid} {
-      allow get: if isVerified() && isValidId(uid) && request.auth.uid == uid;
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
       allow list, create, update, delete: if false;
     }
 
@@ -210,14 +221,14 @@ service cloud.firestore {
         || (isSignedIn() && existing().createdByUid == request.auth.uid)
         || isAdmin();
 
-      allow create: if isVerified()
+      allow create: if canWrite()
         && isValidId(cityId)
         && isValidCity(incoming())
         && incoming().createdByUid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerified()
+      allow update: if canWrite()
         && isValidId(cityId)
         && isValidCity(incoming())
         && incoming().createdByUid == existing().createdByUid
@@ -231,7 +242,7 @@ service cloud.firestore {
           || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
         );
 
-      allow delete: if isVerified()
+      allow delete: if canWrite()
         && isValidId(cityId)
         && (existing().createdByUid == request.auth.uid || isAdmin());
     }
@@ -249,7 +260,7 @@ service cloud.firestore {
         || (isSignedIn() && existing().createdByUid == request.auth.uid)
         || isAdmin();
 
-      allow create: if isVerified()
+      allow create: if canWrite()
         && isValidId(placeId)
         && isValidPlace(incoming())
         && incoming().createdByUid == request.auth.uid
@@ -257,7 +268,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/cities/$(incoming().cityId));
 
-      allow update: if isVerified()
+      allow update: if canWrite()
         && isValidId(placeId)
         && isValidPlace(incoming())
         && incoming().createdByUid == existing().createdByUid
@@ -281,7 +292,7 @@ service cloud.firestore {
               && exists(/databases/$(database)/documents/cities/$(incoming().cityId)))
         );
 
-      allow delete: if isVerified()
+      allow delete: if canWrite()
         && isValidId(placeId)
         && (existing().createdByUid == request.auth.uid || isAdmin());
     }
@@ -299,7 +310,7 @@ service cloud.firestore {
         || (isSignedIn() && existing().createdByUid == request.auth.uid)
         || isAdmin();
 
-      allow create: if isVerified()
+      allow create: if canWrite()
         && isValidId(mediaId)
         && isValidMedia(incoming())
         && incoming().createdByUid == request.auth.uid
@@ -308,7 +319,7 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/cities/$(incoming().cityId))
         && exists(/databases/$(database)/documents/places/$(incoming().placeId));
 
-      allow update: if isVerified()
+      allow update: if canWrite()
         && isValidId(mediaId)
         && isValidMedia(incoming())
         && incoming().createdByUid == existing().createdByUid
@@ -321,7 +332,7 @@ service cloud.firestore {
           'url', 'nextcloudStatus', 'nextcloudPath', 'updatedAt'
         ]);
 
-      allow delete: if isVerified()
+      allow delete: if canWrite()
         && isValidId(mediaId)
         && (existing().createdByUid == request.auth.uid || isAdmin());
     }

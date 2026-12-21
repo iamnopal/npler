@@ -16,13 +16,16 @@ import { CityCollageModal } from './components/CityCollageModal';
 import { CityCollagePreview } from './components/CityCollagePreview';
 import { EditPlaceModal } from './components/EditPlaceModal';
 import { LightboxModal, type LightboxEntry } from './components/LightboxModal';
+import { LoginModal } from './components/LoginModal';
 import { MediaThumb } from './components/MediaThumb';
 import { StarRating } from './components/StarRating';
 import { VisitedDateControl } from './components/VisitedDateInput';
 import {
   auth,
+  checkIsAdminUid,
   extractFriendlyFirestoreError,
-  signInWithGoogle,
+  reloadCurrentUser,
+  sendVerificationEmailToCurrentUser,
   signOutUser,
 } from './lib/firebase';
 import {
@@ -60,7 +63,12 @@ export default function App() {
   const [loadingDb, setLoadingDb] = useState(true);
   const [dbError, setDbError] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isAdminUid, setIsAdminUid] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
+  const [verifyingEmail, setVerifyingEmail] = useState(false);
+  const [showLoginModal, setShowLoginModal] = useState(false);
+  const autoOpenedLoginRef = useRef(false);
   const [seeding, setSeeding] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -128,15 +136,39 @@ export default function App() {
     }
   }, [contributor]);
 
-  // Track Firebase Auth state
+  // Track Firebase Auth state & auto-open login popup once on page load when signed out
   useEffect(() => {
+    let active = true;
     const unsub = onAuthStateChanged(auth, (nextUser) => {
+      if (!active) return;
       setUser(nextUser);
-      if (nextUser?.displayName) {
+      setAuthReady(true);
+
+      if (!nextUser) {
+        setIsAdminUid(false);
+        if (!autoOpenedLoginRef.current) {
+          autoOpenedLoginRef.current = true;
+          setShowLoginModal(true);
+        }
+        return;
+      }
+
+      if (nextUser.displayName) {
         setContributor((prev) => prev || nextUser.displayName!.split(' ')[0].slice(0, 40));
       }
+
+      if (nextUser.emailVerified) {
+        setIsAdminUid(false);
+      } else {
+        void checkIsAdminUid(nextUser.uid).then((ok) => {
+          if (active) setIsAdminUid(ok);
+        });
+      }
     });
-    return unsub;
+    return () => {
+      active = false;
+      unsub();
+    };
   }, []);
 
   // Subscribe live to Firestore (public non-PII travel list synced across every browser)
@@ -221,23 +253,47 @@ export default function App() {
     });
   }, [db.cities, db.places, cityFilterId, normalizedQuery, ratingFilter]);
 
+  const canUserWrite = Boolean(user && (user.emailVerified || isAdminUid));
+
   const requireSignedInUser = useCallback((): User | null => {
     if (!user) {
-      pushToast('err', 'Silakan klik "Masuk Google" terlebih dahulu untuk menyimpan perubahan.');
+      setShowLoginModal(true);
+      pushToast('err', 'Masuk terlebih dahulu agar perubahan tersimpan dan tidak hilang saat di-refresh.');
+      return null;
+    }
+    if (!user.emailVerified && !isAdminUid) {
+      pushToast('err', 'Akun ini belum diizinkan menulis ke Firestore. Hubungkan UID akun ke koleksi admins atau verifikasi email.');
       return null;
     }
     return user;
-  }, [pushToast, user]);
+  }, [isAdminUid, pushToast, user]);
 
-  const handleSignIn = async () => {
-    setAuthBusy(true);
+  const handleSendVerification = async () => {
+    setVerifyingEmail(true);
     try {
-      const signed = await signInWithGoogle();
-      pushToast('ok', `Masuk sebagai ${signed.displayName || signed.email || 'Pengguna'}.`);
+      await sendVerificationEmailToCurrentUser();
+      pushToast('ok', 'Link verifikasi sudah dikirim ke email Anda. Cek kotak masuk / spam.');
     } catch (err) {
-      pushToast('err', err instanceof Error ? err.message : 'Gagal masuk dengan Google.');
+      pushToast('err', err instanceof Error ? err.message : 'Gagal mengirim email verifikasi.');
     } finally {
-      setAuthBusy(false);
+      setVerifyingEmail(false);
+    }
+  };
+
+  const handleRefreshVerification = async () => {
+    setVerifyingEmail(true);
+    try {
+      const refreshed = await reloadCurrentUser();
+      if (refreshed?.emailVerified) {
+        setUser(refreshed);
+        pushToast('ok', 'Email sudah terverifikasi! Sekarang Anda bisa menyimpan data.');
+      } else {
+        pushToast('err', 'Email belum terverifikasi. Klik link di email Anda terlebih dahulu.');
+      }
+    } catch (err) {
+      pushToast('err', err instanceof Error ? err.message : 'Gagal memeriksa status verifikasi.');
+    } finally {
+      setVerifyingEmail(false);
     }
   };
 
@@ -641,12 +697,12 @@ export default function App() {
               ) : (
                 <button
                   type="button"
-                  onClick={() => void handleSignIn()}
+                  onClick={() => setShowLoginModal(true)}
                   disabled={authBusy}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <LogIn className="h-3.5 w-3.5 text-[#0F4C5C]" />
-                  Masuk Google
+                  Masuk
                 </button>
               )}
 
@@ -722,6 +778,49 @@ export default function App() {
             Galeri
           </button>
         </div>
+
+        {/* Auth reminder banner (only shown when signed out or unverified non-admin) */}
+        {authReady && !user ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
+            <span>
+              Masuk terlebih dahulu sebelum menambah atau mengedit tempat agar perubahan tersimpan
+              ke Firestore dan tidak hilang saat halaman di-refresh.
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowLoginModal(true)}
+              className="rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-800 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Masuk Sekarang
+            </button>
+          </div>
+        ) : user && !canUserWrite ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
+            <span>
+              Akun belum terhubung sebagai penulis Firestore. Tambahkan UID{' '}
+              <span className="font-mono font-semibold">{user.uid}</span> ke koleksi{' '}
+              <span className="font-mono">admins</span> atau verifikasi email.
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={verifyingEmail}
+                onClick={() => void handleSendVerification()}
+                className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+              >
+                Kirim Verifikasi
+              </button>
+              <button
+                type="button"
+                disabled={verifyingEmail}
+                onClick={() => void handleRefreshVerification()}
+                className="rounded-lg bg-amber-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-800 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+              >
+                Sudah Verifikasi
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {/* Front-Page Quick Add Place Panel */}
         <section
@@ -970,7 +1069,7 @@ export default function App() {
                 ? 'Coba ubah kata kunci pencarian atau reset filter.'
                 : user
                   ? 'Tambahkan kota pertama atau muat data contoh untuk mulai.'
-                  : 'Masuk dengan Google untuk mulai menambahkan kota & tempat.'}
+                  : 'Masuk terlebih dahulu untuk mulai menambahkan kota & tempat.'}
             </p>
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
               <button
@@ -981,7 +1080,7 @@ export default function App() {
                     setRatingFilter('all');
                     setCityFilterId('all');
                   } else if (!user) {
-                    void handleSignIn();
+                    setShowLoginModal(true);
                   } else {
                     setShowAddCityModal(true);
                   }
@@ -992,7 +1091,7 @@ export default function App() {
                   ? 'Reset Filter'
                   : user
                     ? 'Tambah Kota Pertama'
-                    : 'Masuk Google'}
+                    : 'Masuk'}
               </button>
               {user && db.cities.length === 0 && !normalizedQuery && ratingFilter === 'all' && (
                 <button
@@ -1441,6 +1540,13 @@ export default function App() {
         onClose={() => setLightboxState({ entries: [], index: null })}
         onNavigate={(nextIndex) => setLightboxState((prev) => ({ ...prev, index: nextIndex }))}
         onDeleteMedia={handleDeleteMedia}
+      />
+
+      {/* Login Modal (Email/Password + Google) */}
+      <LoginModal
+        isOpen={showLoginModal}
+        onClose={() => setShowLoginModal(false)}
+        onSuccess={(label) => pushToast('ok', `Masuk sebagai ${label}.`)}
       />
 
       {/* Non-blocking Toasts */}
