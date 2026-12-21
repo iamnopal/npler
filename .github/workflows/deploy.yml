@@ -27,6 +27,8 @@ jobs:
         run: npm install --legacy-peer-deps
       - name: Build
         run: npm run build
+        env:
+          VITE_NEXTCLOUD_PROXY_URL: ${{ vars.VITE_NEXTCLOUD_PROXY_URL }}
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact

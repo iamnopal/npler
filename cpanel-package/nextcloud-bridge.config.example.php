@@ -6,7 +6,7 @@
  */
 return [
     // URL root Nextcloud Anda (tanpa slash di akhir)
-    'NEXTCLOUD_URL' => 'https://cloud.laraseastudio.co-id.id',
+    'NEXTCLOUD_URL' => 'https://laraseastudio.co-id.id/iamnopal',
 
     // Username Nextcloud Anda
     'NEXTCLOUD_USERNAME' => '',
@@ -21,18 +21,21 @@ return [
     'FIREBASE_PROJECT_ID' => 'unified-tendril-glhpf',
 
     // Daftar origin website yang diizinkan mengakses proxy ini (CORS)
-    // Tambahkan URL GitHub Pages Anda di sini
     'ALLOWED_ORIGINS' => [
         'https://laraseastudio.co-id.id',
         'https://travel.laraseastudio.co-id.id',
-        // 'https://username-anda.github.io',
+        'https://iamnopal.github.io',
     ],
 
-    // Jika true, hanya email yang tercantum di bawah yang boleh upload/hapus
-    // Kosongkan [] agar semua akun Google terverifikasi bisa ikut mengunggah
+    // Daftar UID Firebase Admin yang diizinkan upload/hapus meski email belum diverifikasi
+    'ALLOWED_ADMIN_UIDS' => [
+        'TlhebtexDUeTXZ3M4MNRVKcw8A02',
+    ],
+
+    // Jika diisi, hanya email yang tercantum di bawah yang boleh upload/hapus
+    // Kosongkan [] agar akun admin UID / akun Google terverifikasi bisa mengunggah
     'ALLOWED_EMAILS' => [],
 
     // URL publik penuh menuju file nextcloud-bridge.php ini
-    // Contoh: https://travel.laraseastudio.co-id.id/nextcloud-bridge.php
-    'PUBLIC_BRIDGE_URL' => 'https://travel.laraseastudio.co-id.id/nextcloud-bridge.php',
+    'PUBLIC_BRIDGE_URL' => 'https://laraseastudio.co-id.id/travellist/nextcloud-bridge.php',
 ];

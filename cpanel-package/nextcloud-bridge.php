@@ -94,11 +94,22 @@ function b64url_decode_str(string $input): string {
     return $decoded === false ? '' : $decoded;
 }
 
-function verify_firebase_bearer(string $projectId, array $allowedEmails): array {
+function verify_firebase_bearer(string $projectId, array $allowedEmails, array $allowedAdminUids = []): array {
     if ($projectId === '') {
         bridge_json(['error' => 'FIREBASE_PROJECT_ID belum diatur.'], 500);
     }
     $authHeader = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
+    if ($authHeader === '' && function_exists('getallheaders')) {
+        $headers = getallheaders();
+        if (is_array($headers)) {
+            foreach ($headers as $k => $v) {
+                if (strtolower((string) $k) === 'authorization') {
+                    $authHeader = (string) $v;
+                    break;
+                }
+            }
+        }
+    }
     if (!preg_match('/^Bearer\s+(.+)$/i', trim($authHeader), $m)) {
         bridge_json(['error' => 'Token autentikasi Firebase wajib disertakan.'], 401);
     }
@@ -155,12 +166,14 @@ function verify_firebase_bearer(string $projectId, array $allowedEmails): array 
         || ($payload['iat'] ?? ($now + 60)) > ($now + 60)) {
         bridge_json(['error' => 'Token sudah kedaluwarsa atau bukan milik proyek ini.'], 401);
     }
-    if (($payload['email_verified'] ?? false) !== true) {
-        bridge_json(['error' => 'Akun Google harus terverifikasi emailnya.'], 403);
+    $uid = (string) ($payload['sub'] ?? '');
+    $isAllowedAdminUid = in_array($uid, $allowedAdminUids, true);
+    if (!$isAllowedAdminUid && ($payload['email_verified'] ?? false) !== true) {
+        bridge_json(['error' => 'Akun harus terverifikasi emailnya atau terdaftar di ALLOWED_ADMIN_UIDS.'], 403);
     }
 
     $email = strtolower((string) ($payload['email'] ?? ''));
-    if (count($allowedEmails) > 0) {
+    if (!$isAllowedAdminUid && count($allowedEmails) > 0) {
         $normAllowed = array_map('strtolower', $allowedEmails);
         if (!in_array($email, $normAllowed, true)) {
             bridge_json(['error' => 'Akun ini tidak diizinkan mengunggah ke Nextcloud.'], 403);
@@ -213,7 +226,8 @@ if ($action === 'status' && $method === 'GET') {
 // 2. Upload photo/video to Nextcloud WebDAV
 if ($action === 'upload' && $method === 'POST') {
     $allowedEmails = is_array($CFG['ALLOWED_EMAILS'] ?? null) ? $CFG['ALLOWED_EMAILS'] : [];
-    verify_firebase_bearer($fbProjId, $allowedEmails);
+    $allowedAdminUids = is_array($CFG['ALLOWED_ADMIN_UIDS'] ?? null) ? $CFG['ALLOWED_ADMIN_UIDS'] : [];
+    verify_firebase_bearer($fbProjId, $allowedEmails, $allowedAdminUids);
 
     if (!isset($_FILES['file']) || !is_array($_FILES['file'])) {
         bridge_json(['error' => 'File tidak ditemukan.'], 400);
@@ -345,7 +359,8 @@ if ($action === 'file' && $method === 'GET') {
 // 4. Delete media file from Nextcloud
 if ($action === 'delete' && $method === 'DELETE') {
     $allowedEmails = is_array($CFG['ALLOWED_EMAILS'] ?? null) ? $CFG['ALLOWED_EMAILS'] : [];
-    verify_firebase_bearer($fbProjId, $allowedEmails);
+    $allowedAdminUids = is_array($CFG['ALLOWED_ADMIN_UIDS'] ?? null) ? $CFG['ALLOWED_ADMIN_UIDS'] : [];
+    verify_firebase_bearer($fbProjId, $allowedEmails, $allowedAdminUids);
 
     $path = (string) ($_GET['path'] ?? '');
     if (!is_valid_backup_subpath($ncRoot, $path)) {
