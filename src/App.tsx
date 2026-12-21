@@ -1,6 +1,4 @@
 import {
-  Cloud,
-  CloudOff,
   Edit3,
   Images,
   MapPin,
@@ -18,10 +16,22 @@ import { LightboxModal, type LightboxEntry } from './components/LightboxModal';
 import { MediaThumb } from './components/MediaThumb';
 import { StarRating } from './components/StarRating';
 import { VisitedDateControl } from './components/VisitedDateInput';
-import type { CityColumn, PlaceItem, TravelDatabase } from './types';
+import {
+  STORAGE_DATA_KEY,
+  addMediaToPlaceLocal,
+  createCityLocal,
+  createPlaceLocal,
+  deleteCityLocal,
+  deleteMediaFromPlaceLocal,
+  deletePlaceLocal,
+  hydrateDatabaseMedia,
+  loadLocalDatabase,
+  renameCityLocal,
+  updatePlaceLocal,
+} from './lib/localStore';
+import type { CityColumn, TravelDatabase } from './types';
 
-const STORAGE_CACHE_KEY = 'larasea_travel_cache_v1';
-const STORAGE_NAME_KEY = 'larasea_travel_contributor_v1';
+const STORAGE_NAME_KEY = 'npler_travel_contributor_v1';
 
 interface ToastMessage {
   id: number;
@@ -30,22 +40,7 @@ interface ToastMessage {
 }
 
 export default function App() {
-  const [db, setDb] = useState<TravelDatabase>(() => {
-    try {
-      const cached = localStorage.getItem(STORAGE_CACHE_KEY);
-      if (cached) {
-        const parsed = JSON.parse(cached) as TravelDatabase;
-        if (Array.isArray(parsed.cities) && Array.isArray(parsed.places)) {
-          return parsed;
-        }
-      }
-    } catch {
-      // ignore corrupted cache
-    }
-    return { cities: [], places: [], updatedAt: '' };
-  });
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [db, setDb] = useState<TravelDatabase>(() => loadLocalDatabase());
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   // Contributor identity (optional, no login required so everyone can contribute)
@@ -104,15 +99,6 @@ export default function App() {
     }, 3400);
   }, []);
 
-  const commitDb = useCallback((next: TravelDatabase) => {
-    setDb(next);
-    try {
-      localStorage.setItem(STORAGE_CACHE_KEY, JSON.stringify(next));
-    } catch {
-      // ignore storage quota errors
-    }
-  }, []);
-
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_NAME_KEY, contributor);
@@ -121,82 +107,29 @@ export default function App() {
     }
   }, [contributor]);
 
-  const fetchData = useCallback(async () => {
-    try {
-      const resp = await fetch('/api/data');
-      if (!resp.ok) throw new Error('Gagal memuat daftar perjalanan.');
-      const data = (await resp.json()) as TravelDatabase;
-      commitDb(data);
-      setLoadError(null);
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Koneksi ke server terputus.');
-    } finally {
-      setLoading(false);
-    }
-  }, [commitDb]);
-
-  // Initial load + live WebSocket sync across all visitors
+  // Hydrate uploaded photos/videos from IndexedDB and sync across browser tabs
   useEffect(() => {
-    void fetchData();
+    let active = true;
 
-    let ws: WebSocket | null = null;
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-    let disposed = false;
-    let failCount = 0;
+    const hydrate = async (source: TravelDatabase) => {
+      const hydrated = await hydrateDatabaseMedia(source);
+      if (active) setDb(hydrated);
+    };
 
-    const connect = () => {
-      if (disposed || failCount >= 3) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const socketUrl = `${protocol}//${window.location.host}/ws`;
-      try {
-        ws = new WebSocket(socketUrl);
-        ws.onopen = () => {
-          failCount = 0;
-        };
-        ws.onmessage = (event) => {
-          try {
-            const msg = JSON.parse(event.data);
-            if ((msg.type === 'data:init' || msg.type === 'data:updated') && msg.data) {
-              commitDb(msg.data as TravelDatabase);
-              setLoading(false);
-              setLoadError(null);
-            }
-          } catch {
-            // ignore malformed payloads
-          }
-        };
-        ws.onclose = () => {
-          failCount += 1;
-          if (!disposed && failCount < 3) {
-            reconnectTimer = setTimeout(connect, 2500 * failCount);
-          }
-        };
-        ws.onerror = () => {
-          ws?.close();
-        };
-      } catch {
-        failCount += 1;
+    void hydrate(loadLocalDatabase());
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_DATA_KEY) {
+        void hydrate(loadLocalDatabase());
       }
     };
 
-    const handleVisibilityRefresh = () => {
-      if (document.visibilityState === 'visible') {
-        void fetchData();
-      }
-    };
-
-    connect();
-    window.addEventListener('focus', handleVisibilityRefresh);
-    document.addEventListener('visibilitychange', handleVisibilityRefresh);
-
+    window.addEventListener('storage', handleStorage);
     return () => {
-      disposed = true;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      window.removeEventListener('focus', handleVisibilityRefresh);
-      document.removeEventListener('visibilitychange', handleVisibilityRefresh);
-      ws?.close();
+      active = false;
+      window.removeEventListener('storage', handleStorage);
     };
-  }, [commitDb, fetchData]);
+  }, []);
 
   // Keep selected city synced with available cities
   useEffect(() => {
@@ -261,37 +194,30 @@ export default function App() {
     });
   }, [db.cities, db.places, cityFilterId, normalizedQuery, ratingFilter]);
 
-  // API Mutations
+  // Client-side Mutations (localStorage + IndexedDB)
   const handleUploadMedia = useCallback(
     async (placeId: string, files: FileList | File[]) => {
       const list = Array.from(files);
       if (list.length === 0) return;
       setUploadingPlaceId(placeId);
       try {
-        const formData = new FormData();
-        formData.append('uploadedBy', contributor.trim() || 'Anonim');
-        for (const f of list) {
-          formData.append('files', f);
-        }
-        const resp = await fetch(`/api/places/${placeId}/media`, {
-          method: 'POST',
-          body: formData,
-        });
-        const payload = await resp.json();
-        if (!resp.ok) {
-          throw new Error(payload.error || 'Gagal mengunggah media.');
-        }
-        if (payload.data) commitDb(payload.data);
-        pushToast('ok', `${list.length} media berhasil ditambahkan.`);
+        const result = await addMediaToPlaceLocal(
+          db,
+          placeId,
+          list,
+          contributor.trim() || 'Anonim'
+        );
+        setDb(result.data);
+        pushToast('ok', `${result.addedCount} media tersimpan di browser.`);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Gagal mengunggah media.';
+        const msg = err instanceof Error ? err.message : 'Gagal menyimpan media.';
         pushToast('err', msg);
         throw err;
       } finally {
         setUploadingPlaceId(null);
       }
     },
-    [commitDb, contributor, pushToast]
+    [contributor, db, pushToast]
   );
 
   const handleQuickAddPlace = async (e: React.FormEvent) => {
@@ -316,33 +242,42 @@ export default function App() {
 
     setSubmittingPlace(true);
     try {
-      const resp = await fetch('/api/places', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: trimmedName,
-          cityId: useNewCity ? undefined : selectedCityId,
-          cityName: useNewCity ? trimmedNewCity : undefined,
-          notes: placeNotes.trim(),
-          addedBy: contributor.trim() || 'Anonim',
-          rating: placeRating,
-          visitedDate: placeVisitedDate,
-        }),
+      const created = createPlaceLocal(db, {
+        name: trimmedName,
+        cityId: useNewCity ? undefined : selectedCityId,
+        cityName: useNewCity ? trimmedNewCity : undefined,
+        notes: placeNotes.trim(),
+        addedBy: contributor.trim() || 'Anonim',
+        rating: placeRating,
+        visitedDate: placeVisitedDate,
       });
-      const payload = await resp.json();
-      if (!resp.ok) {
-        throw new Error(payload.error || 'Gagal menambahkan tempat.');
-      }
-      if (payload.data) commitDb(payload.data);
-      if (payload.city?.id) setSelectedCityId(payload.city.id);
 
-      // If user also attached photo/video right from the front page, upload immediately
-      if (pendingFiles.length > 0 && payload.place?.id) {
-        await handleUploadMedia(payload.place.id, pendingFiles);
+      let latestDb = created.data;
+      setSelectedCityId(created.city.id);
+
+      // If user also attached photo/video right from the front page, store in IndexedDB immediately
+      if (pendingFiles.length > 0) {
+        setUploadingPlaceId(created.place.id);
+        try {
+          const mediaResult = await addMediaToPlaceLocal(
+            latestDb,
+            created.place.id,
+            pendingFiles,
+            contributor.trim() || 'Anonim'
+          );
+          latestDb = mediaResult.data;
+          pushToast(
+            'ok',
+            `"${trimmedName}" dan ${mediaResult.addedCount} media ditambahkan ke ${created.city.name}.`
+          );
+        } finally {
+          setUploadingPlaceId(null);
+        }
       } else {
-        pushToast('ok', `"${trimmedName}" ditambahkan ke ${payload.city?.name || 'daftar'}.`);
+        pushToast('ok', `"${trimmedName}" ditambahkan ke ${created.city.name}.`);
       }
 
+      setDb(latestDb);
       setPlaceName('');
       setPlaceNotes('');
       setPlaceRating(null);
@@ -358,43 +293,18 @@ export default function App() {
   };
 
   const handleUpdateRating = async (placeId: string, rating: number | null) => {
-    // Optimistic update
-    setDb((prev) => ({
-      ...prev,
-      places: prev.places.map((p) => (p.id === placeId ? { ...p, rating } : p)),
-    }));
     try {
-      const resp = await fetch(`/api/places/${placeId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rating }),
-      });
-      const payload = await resp.json();
-      if (!resp.ok) throw new Error(payload.error || 'Gagal memperbarui rating.');
-      if (payload.data) commitDb(payload.data);
+      setDb((prev) => updatePlaceLocal(prev, placeId, { rating }));
     } catch (err) {
       pushToast('err', err instanceof Error ? err.message : 'Gagal memperbarui rating.');
-      void fetchData();
     }
   };
 
   const handleUpdateVisitedDate = async (placeId: string, visitedDate: string | null) => {
-    setDb((prev) => ({
-      ...prev,
-      places: prev.places.map((p) => (p.id === placeId ? { ...p, visitedDate } : p)),
-    }));
     try {
-      const resp = await fetch(`/api/places/${placeId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ visitedDate }),
-      });
-      const payload = await resp.json();
-      if (!resp.ok) throw new Error(payload.error || 'Gagal menyimpan tanggal kunjungan.');
-      if (payload.data) commitDb(payload.data);
+      setDb((prev) => updatePlaceLocal(prev, placeId, { visitedDate }));
     } catch (err) {
       pushToast('err', err instanceof Error ? err.message : 'Gagal menyimpan tanggal kunjungan.');
-      void fetchData();
     }
   };
 
@@ -410,23 +320,15 @@ export default function App() {
       visitedDate: string | null;
     }
   ) => {
-    const resp = await fetch(`/api/places/${placeId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    const result = await resp.json();
-    if (!resp.ok) throw new Error(result.error || 'Gagal menyimpan perubahan.');
-    if (result.data) commitDb(result.data);
+    const next = updatePlaceLocal(db, placeId, payload);
+    setDb(next);
     pushToast('ok', `Perubahan "${payload.name}" disimpan.`);
   };
 
   const handleDeletePlace = async (placeId: string) => {
     try {
-      const resp = await fetch(`/api/places/${placeId}`, { method: 'DELETE' });
-      const payload = await resp.json();
-      if (!resp.ok) throw new Error(payload.error || 'Gagal menghapus tempat.');
-      if (payload.data) commitDb(payload.data);
+      const next = await deletePlaceLocal(db, placeId);
+      setDb(next);
       setConfirmDeletePlaceId(null);
       pushToast('ok', 'Tempat berhasil dihapus.');
     } catch (err) {
@@ -436,12 +338,8 @@ export default function App() {
 
   const handleDeleteMedia = async (placeId: string, mediaId: string) => {
     try {
-      const resp = await fetch(`/api/places/${placeId}/media/${mediaId}`, {
-        method: 'DELETE',
-      });
-      const payload = await resp.json();
-      if (!resp.ok) throw new Error(payload.error || 'Gagal menghapus media.');
-      if (payload.data) commitDb(payload.data);
+      const next = await deleteMediaFromPlaceLocal(db, placeId, mediaId);
+      setDb(next);
       setLightboxState((prev) => ({
         ...prev,
         entries: prev.entries.filter((entry) => entry.media.id !== mediaId),
@@ -458,20 +356,14 @@ export default function App() {
     if (!trimmed) return;
     setSavingCity(true);
     try {
-      const resp = await fetch('/api/cities', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: trimmed, createdBy: contributor.trim() || 'Anonim' }),
-      });
-      const payload = await resp.json();
-      if (!resp.ok) throw new Error(payload.error || 'Gagal menambah kota.');
-      if (payload.data) commitDb(payload.data);
-      if (payload.city?.id) setSelectedCityId(payload.city.id);
+      const res = createCityLocal(db, trimmed, contributor.trim() || 'Anonim');
+      setDb(res.data);
+      setSelectedCityId(res.city.id);
       setModalCityName('');
       setShowAddCityModal(false);
       pushToast(
         'ok',
-        payload.alreadyExisted
+        res.alreadyExisted
           ? `Kota "${trimmed}" sudah ada di papan.`
           : `Kolom kota "${trimmed}" ditambahkan.`
       );
@@ -489,14 +381,8 @@ export default function App() {
       return;
     }
     try {
-      const resp = await fetch(`/api/cities/${cityId}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: trimmed }),
-      });
-      const payload = await resp.json();
-      if (!resp.ok) throw new Error(payload.error || 'Gagal mengubah nama kota.');
-      if (payload.data) commitDb(payload.data);
+      const next = renameCityLocal(db, cityId, trimmed);
+      setDb(next);
       setEditingCityId(null);
       pushToast('ok', `Nama kota diubah menjadi "${trimmed}".`);
     } catch (err) {
@@ -506,10 +392,8 @@ export default function App() {
 
   const handleDeleteCity = async (cityId: string) => {
     try {
-      const resp = await fetch(`/api/cities/${cityId}`, { method: 'DELETE' });
-      const payload = await resp.json();
-      if (!resp.ok) throw new Error(payload.error || 'Gagal menghapus kota.');
-      if (payload.data) commitDb(payload.data);
+      const next = await deleteCityLocal(db, cityId);
+      setDb(next);
       setConfirmDeleteCityId(null);
       pushToast('ok', 'Kolom kota dihapus.');
     } catch (err) {
@@ -852,27 +736,7 @@ export default function App() {
         </section>
 
         {/* City Columns Board */}
-        {loadError && db.cities.length === 0 ? (
-          <div className="rounded-2xl border border-rose-200 bg-rose-50 px-6 py-10 text-center">
-            <p className="text-sm font-medium text-rose-800">{loadError}</p>
-            <button
-              type="button"
-              onClick={() => void fetchData()}
-              className="mt-3 rounded-lg bg-rose-700 px-4 py-2 text-xs font-medium text-white hover:bg-rose-800 cursor-pointer"
-            >
-              Coba Lagi
-            </button>
-          </div>
-        ) : loading && db.cities.length === 0 ? (
-          <div className="flex gap-5 overflow-x-auto pb-4">
-            {[1, 2, 3, 4].map((i) => (
-              <div
-                key={i}
-                className="h-96 w-[320px] shrink-0 animate-pulse rounded-2xl border border-slate-200 bg-white p-4"
-              />
-            ))}
-          </div>
-        ) : visibleCities.length === 0 ? (
+        {visibleCities.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
             <MapPin className="mx-auto h-7 w-7 text-slate-300" />
             <p className="mt-3 text-sm font-semibold text-slate-800">
@@ -1121,15 +985,7 @@ export default function App() {
                                             index: mIdx,
                                           })
                                         }
-                                        title={`${media.originalName} (${
-                                          media.nextcloudStatus === 'backed_up'
-                                            ? 'Tersimpan di Nextcloud'
-                                            : media.nextcloudStatus === 'pending'
-                                            ? 'Sedang proses backup'
-                                            : media.nextcloudStatus === 'failed'
-                                            ? 'Backup Nextcloud gagal'
-                                            : 'Tersimpan lokal'
-                                        })`}
+                                        title={media.originalName}
                                         className="relative h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-slate-100 ring-1 ring-slate-200/80 transition-transform hover:scale-[1.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C] cursor-pointer"
                                       >
                                         <MediaThumb
@@ -1137,16 +993,6 @@ export default function App() {
                                           alt={place.name}
                                           className="h-full w-full"
                                         />
-                                        <span
-                                          className="pointer-events-none absolute right-0.5 top-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-black/55 text-white"
-                                          aria-hidden="true"
-                                        >
-                                          {media.nextcloudStatus === 'backed_up' ? (
-                                            <Cloud className="h-2.5 w-2.5 text-emerald-300" />
-                                          ) : (
-                                            <CloudOff className="h-2.5 w-2.5 text-slate-200" />
-                                          )}
-                                        </span>
                                       </button>
                                     ))}
                                     {place.media.length > 4 && (
