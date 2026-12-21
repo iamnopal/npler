@@ -11,7 +11,7 @@ const IDB_NAME = 'npler_travel_media_db';
 const IDB_VERSION = 1;
 const IDB_STORE = 'media_blobs';
 
-const STARTER_URL_MAP: Record<string, string> = {
+export const STARTER_URL_MAP: Record<string, string> = {
   'bali_coastal_cliff_1797661614047.jpg': baliImg,
   'yogyakarta_temple_dawn_1797661614143.jpg': yogyakartaImg,
   'labuan_bajo_island_1797661614254.jpg': labuanBajoImg,

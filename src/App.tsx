@@ -1,6 +1,9 @@
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Edit3,
   Images,
+  LogIn,
+  LogOut,
   MapPin,
   Plus,
   Search,
@@ -17,18 +20,31 @@ import { MediaThumb } from './components/MediaThumb';
 import { StarRating } from './components/StarRating';
 import { VisitedDateControl } from './components/VisitedDateInput';
 import {
-  STORAGE_DATA_KEY,
-  addMediaToPlaceLocal,
-  createCityLocal,
-  createPlaceLocal,
-  deleteCityLocal,
-  deleteMediaFromPlaceLocal,
-  deletePlaceLocal,
-  hydrateDatabaseMedia,
-  loadLocalDatabase,
-  renameCityLocal,
-  updatePlaceLocal,
-} from './lib/localStore';
+  auth,
+  extractFriendlyFirestoreError,
+  signInWithGoogle,
+  signOutUser,
+} from './lib/firebase';
+import {
+  createCityFirestore,
+  createMediaRecordFirestore,
+  createPlaceFirestore,
+  deleteCityFirestore,
+  deleteMediaRecordFirestore,
+  deletePlaceFirestore,
+  generateMediaId,
+  renameCityFirestore,
+  seedStarterDataToFirestore,
+  subscribeTravelDatabase,
+  updatePlaceDetailsFirestore,
+  updatePlaceRatingFirestore,
+  updatePlaceVisitedDateFirestore,
+} from './lib/firestoreStore';
+import {
+  deleteFileFromNextcloud,
+  isNextcloudProxyConfigured,
+  uploadFileToNextcloud,
+} from './lib/nextcloudClient';
 import type { CityColumn, TravelDatabase } from './types';
 
 const STORAGE_NAME_KEY = 'npler_travel_contributor_v1';
@@ -40,7 +56,12 @@ interface ToastMessage {
 }
 
 export default function App() {
-  const [db, setDb] = useState<TravelDatabase>(() => loadLocalDatabase());
+  const [db, setDb] = useState<TravelDatabase>({ cities: [], places: [], updatedAt: '' });
+  const [loadingDb, setLoadingDb] = useState(true);
+  const [dbError, setDbError] = useState<string | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [seeding, setSeeding] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   // Contributor identity (optional, no login required so everyone can contribute)
@@ -107,28 +128,34 @@ export default function App() {
     }
   }, [contributor]);
 
-  // Hydrate uploaded photos/videos from IndexedDB and sync across browser tabs
+  // Track Firebase Auth state
   useEffect(() => {
-    let active = true;
-
-    const hydrate = async (source: TravelDatabase) => {
-      const hydrated = await hydrateDatabaseMedia(source);
-      if (active) setDb(hydrated);
-    };
-
-    void hydrate(loadLocalDatabase());
-
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_DATA_KEY) {
-        void hydrate(loadLocalDatabase());
+    const unsub = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      if (nextUser?.displayName) {
+        setContributor((prev) => prev || nextUser.displayName!.split(' ')[0].slice(0, 40));
       }
-    };
+    });
+    return unsub;
+  }, []);
 
-    window.addEventListener('storage', handleStorage);
-    return () => {
-      active = false;
-      window.removeEventListener('storage', handleStorage);
-    };
+  // Subscribe live to Firestore (public non-PII travel list synced across every browser)
+  useEffect(() => {
+    setLoadingDb(true);
+    setDbError(null);
+    const unsub = subscribeTravelDatabase(
+      (nextDb, flags) => {
+        setDb(nextDb);
+        if (flags.citiesLoaded && flags.placesLoaded && flags.mediaLoaded) {
+          setLoadingDb(false);
+        }
+      },
+      (err) => {
+        setLoadingDb(false);
+        setDbError(extractFriendlyFirestoreError(err));
+      }
+    );
+    return unsub;
   }, []);
 
   // Keep selected city synced with available cities
@@ -194,34 +221,126 @@ export default function App() {
     });
   }, [db.cities, db.places, cityFilterId, normalizedQuery, ratingFilter]);
 
-  // Client-side Mutations (localStorage + IndexedDB)
+  const requireSignedInUser = useCallback((): User | null => {
+    if (!user) {
+      pushToast('err', 'Silakan klik "Masuk Google" terlebih dahulu untuk menyimpan perubahan.');
+      return null;
+    }
+    return user;
+  }, [pushToast, user]);
+
+  const handleSignIn = async () => {
+    setAuthBusy(true);
+    try {
+      const signed = await signInWithGoogle();
+      pushToast('ok', `Masuk sebagai ${signed.displayName || signed.email || 'Pengguna'}.`);
+    } catch (err) {
+      pushToast('err', err instanceof Error ? err.message : 'Gagal masuk dengan Google.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    setAuthBusy(true);
+    try {
+      await signOutUser();
+      pushToast('ok', 'Berhasil keluar.');
+    } catch {
+      pushToast('err', 'Gagal keluar dari akun.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleSeedStarter = async () => {
+    const activeUser = requireSignedInUser();
+    if (!activeUser) return;
+    setSeeding(true);
+    try {
+      await seedStarterDataToFirestore(activeUser);
+      pushToast('ok', 'Data awal berhasil dimuat ke Firestore.');
+    } catch (err) {
+      pushToast('err', extractFriendlyFirestoreError(err));
+    } finally {
+      setSeeding(false);
+    }
+  };
+
+  // Nextcloud upload proxy + Firestore metadata sync
   const handleUploadMedia = useCallback(
     async (placeId: string, files: FileList | File[]) => {
-      const list = Array.from(files);
+      const activeUser = requireSignedInUser();
+      if (!activeUser) throw new Error('Belum masuk akun Google.');
+      const list = Array.from(files).slice(0, 10);
       if (list.length === 0) return;
+
+      if (!isNextcloudProxyConfigured()) {
+        const msg =
+          'Proxy Nextcloud belum aktif. Atur VITE_NEXTCLOUD_PROXY_URL (nextcloud-bridge.php) agar foto/video tersimpan ke Nextcloud dan tampil di semua browser.';
+        pushToast('err', msg);
+        throw new Error(msg);
+      }
+
+      const place = db.places.find((p) => p.id === placeId);
+      const city = place ? db.cities.find((c) => c.id === place.cityId) : undefined;
+      if (!place || !city) {
+        pushToast('err', 'Tempat atau kota tidak ditemukan.');
+        return;
+      }
+
       setUploadingPlaceId(placeId);
       try {
-        const result = await addMediaToPlaceLocal(
-          db,
-          placeId,
-          list,
-          contributor.trim() || 'Anonim'
-        );
-        setDb(result.data);
-        pushToast('ok', `${result.addedCount} media tersimpan di browser.`);
+        const idToken = await activeUser.getIdToken();
+        const author = contributor.trim() || activeUser.displayName || 'Anonim';
+        let uploaded = 0;
+
+        for (const file of list) {
+          const mediaId = generateMediaId();
+          const result = await uploadFileToNextcloud({
+            file,
+            citySlug: city.slug,
+            cityId: city.id,
+            placeId: place.id,
+            mediaId,
+            uploadedBy: author,
+            idToken,
+          });
+          await createMediaRecordFirestore(activeUser, {
+            id: mediaId,
+            placeId: place.id,
+            cityId: city.id,
+            type: result.type,
+            url: result.url,
+            filename: result.filename,
+            originalName: file.name,
+            mimeType: result.mimeType,
+            size: result.size,
+            uploadedBy: author,
+            nextcloudStatus: 'backed_up',
+            nextcloudPath: result.nextcloudPath,
+            source: 'upload',
+          });
+          uploaded += 1;
+        }
+
+        pushToast('ok', `${uploaded} media tersimpan di Nextcloud & tersinkron ke semua browser.`);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Gagal menyimpan media.';
+        const msg = extractFriendlyFirestoreError(err);
         pushToast('err', msg);
         throw err;
       } finally {
         setUploadingPlaceId(null);
       }
     },
-    [contributor, db, pushToast]
+    [contributor, db.cities, db.places, pushToast, requireSignedInUser]
   );
 
   const handleQuickAddPlace = async (e: React.FormEvent) => {
     e.preventDefault();
+    const activeUser = requireSignedInUser();
+    if (!activeUser) return;
+
     const trimmedName = placeName.trim();
     if (!trimmedName) {
       pushToast('err', 'Masukkan nama tempat terlebih dahulu.');
@@ -242,42 +361,75 @@ export default function App() {
 
     setSubmittingPlace(true);
     try {
-      const created = createPlaceLocal(db, {
+      const author = contributor.trim() || activeUser.displayName || 'Anonim';
+      const created = await createPlaceFirestore(activeUser, db.cities, {
         name: trimmedName,
         cityId: useNewCity ? undefined : selectedCityId,
         cityName: useNewCity ? trimmedNewCity : undefined,
         notes: placeNotes.trim(),
-        addedBy: contributor.trim() || 'Anonim',
+        addedBy: author,
         rating: placeRating,
         visitedDate: placeVisitedDate,
       });
 
-      let latestDb = created.data;
       setSelectedCityId(created.city.id);
 
-      // If user also attached photo/video right from the front page, store in IndexedDB immediately
       if (pendingFiles.length > 0) {
-        setUploadingPlaceId(created.place.id);
-        try {
-          const mediaResult = await addMediaToPlaceLocal(
-            latestDb,
-            created.place.id,
-            pendingFiles,
-            contributor.trim() || 'Anonim'
-          );
-          latestDb = mediaResult.data;
+        if (!isNextcloudProxyConfigured()) {
           pushToast(
-            'ok',
-            `"${trimmedName}" dan ${mediaResult.addedCount} media ditambahkan ke ${created.city.name}.`
+            'err',
+            `"${trimmedName}" tersimpan ke Firestore, namun foto/video belum diunggah karena proxy Nextcloud belum aktif.`
           );
-        } finally {
-          setUploadingPlaceId(null);
+        } else {
+          setUploadingPlaceId(created.placeId);
+          try {
+            const idToken = await activeUser.getIdToken();
+            let uploaded = 0;
+            for (const file of pendingFiles.slice(0, 10)) {
+              const mediaId = generateMediaId();
+              const res = await uploadFileToNextcloud({
+                file,
+                citySlug: created.city.slug,
+                cityId: created.city.id,
+                placeId: created.placeId,
+                mediaId,
+                uploadedBy: author,
+                idToken,
+              });
+              await createMediaRecordFirestore(activeUser, {
+                id: mediaId,
+                placeId: created.placeId,
+                cityId: created.city.id,
+                type: res.type,
+                url: res.url,
+                filename: res.filename,
+                originalName: file.name,
+                mimeType: res.mimeType,
+                size: res.size,
+                uploadedBy: author,
+                nextcloudStatus: 'backed_up',
+                nextcloudPath: res.nextcloudPath,
+                source: 'upload',
+              });
+              uploaded += 1;
+            }
+            pushToast(
+              'ok',
+              `"${trimmedName}" dan ${uploaded} media Nextcloud ditambahkan ke ${created.city.name}.`
+            );
+          } catch (uploadErr) {
+            pushToast(
+              'err',
+              `Tempat tersimpan, namun upload Nextcloud gagal: ${extractFriendlyFirestoreError(uploadErr)}`
+            );
+          } finally {
+            setUploadingPlaceId(null);
+          }
         }
       } else {
         pushToast('ok', `"${trimmedName}" ditambahkan ke ${created.city.name}.`);
       }
 
-      setDb(latestDb);
       setPlaceName('');
       setPlaceNotes('');
       setPlaceRating(null);
@@ -286,25 +438,27 @@ export default function App() {
       setNewCityInput('');
       setCreatingNewCityMode(false);
     } catch (err) {
-      pushToast('err', err instanceof Error ? err.message : 'Gagal menyimpan tempat.');
+      pushToast('err', extractFriendlyFirestoreError(err));
     } finally {
       setSubmittingPlace(false);
     }
   };
 
   const handleUpdateRating = async (placeId: string, rating: number | null) => {
+    if (!requireSignedInUser()) return;
     try {
-      setDb((prev) => updatePlaceLocal(prev, placeId, { rating }));
+      await updatePlaceRatingFirestore(placeId, rating);
     } catch (err) {
-      pushToast('err', err instanceof Error ? err.message : 'Gagal memperbarui rating.');
+      pushToast('err', extractFriendlyFirestoreError(err));
     }
   };
 
   const handleUpdateVisitedDate = async (placeId: string, visitedDate: string | null) => {
+    if (!requireSignedInUser()) return;
     try {
-      setDb((prev) => updatePlaceLocal(prev, placeId, { visitedDate }));
+      await updatePlaceVisitedDateFirestore(placeId, visitedDate);
     } catch (err) {
-      pushToast('err', err instanceof Error ? err.message : 'Gagal menyimpan tanggal kunjungan.');
+      pushToast('err', extractFriendlyFirestoreError(err));
     }
   };
 
@@ -320,44 +474,65 @@ export default function App() {
       visitedDate: string | null;
     }
   ) => {
-    const next = updatePlaceLocal(db, placeId, payload);
-    setDb(next);
-    pushToast('ok', `Perubahan "${payload.name}" disimpan.`);
+    const activeUser = requireSignedInUser();
+    if (!activeUser) return;
+    await updatePlaceDetailsFirestore(activeUser, db.cities, placeId, payload);
+    pushToast('ok', `Perubahan "${payload.name}" tersinkron ke Firestore.`);
   };
 
   const handleDeletePlace = async (placeId: string) => {
+    const activeUser = requireSignedInUser();
+    if (!activeUser) return;
     try {
-      const next = await deletePlaceLocal(db, placeId);
-      setDb(next);
+      const { deletedNextcloudPaths } = await deletePlaceFirestore(db, placeId);
       setConfirmDeletePlaceId(null);
+      if (deletedNextcloudPaths.length > 0 && isNextcloudProxyConfigured()) {
+        const idToken = await activeUser.getIdToken();
+        for (const p of deletedNextcloudPaths) {
+          void deleteFileFromNextcloud({ nextcloudPath: p, idToken });
+        }
+      }
       pushToast('ok', 'Tempat berhasil dihapus.');
     } catch (err) {
-      pushToast('err', err instanceof Error ? err.message : 'Gagal menghapus tempat.');
+      pushToast('err', extractFriendlyFirestoreError(err));
     }
   };
 
   const handleDeleteMedia = async (placeId: string, mediaId: string) => {
+    const activeUser = requireSignedInUser();
+    if (!activeUser) return;
     try {
-      const next = await deleteMediaFromPlaceLocal(db, placeId, mediaId);
-      setDb(next);
+      const place = db.places.find((p) => p.id === placeId);
+      const media = place?.media.find((m) => m.id === mediaId);
+      await deleteMediaRecordFirestore(mediaId);
+      if (media?.nextcloudPath && isNextcloudProxyConfigured()) {
+        const idToken = await activeUser.getIdToken();
+        void deleteFileFromNextcloud({ nextcloudPath: media.nextcloudPath, idToken });
+      }
       setLightboxState((prev) => ({
         ...prev,
         entries: prev.entries.filter((entry) => entry.media.id !== mediaId),
       }));
       pushToast('ok', 'Media dihapus.');
     } catch (err) {
-      pushToast('err', err instanceof Error ? err.message : 'Gagal menghapus media.');
+      pushToast('err', extractFriendlyFirestoreError(err));
     }
   };
 
   const handleCreateCity = async (e: React.FormEvent) => {
     e.preventDefault();
+    const activeUser = requireSignedInUser();
+    if (!activeUser) return;
     const trimmed = modalCityName.trim();
     if (!trimmed) return;
     setSavingCity(true);
     try {
-      const res = createCityLocal(db, trimmed, contributor.trim() || 'Anonim');
-      setDb(res.data);
+      const res = await createCityFirestore(
+        activeUser,
+        db.cities,
+        trimmed,
+        contributor.trim() || activeUser.displayName || 'Anonim'
+      );
       setSelectedCityId(res.city.id);
       setModalCityName('');
       setShowAddCityModal(false);
@@ -368,36 +543,43 @@ export default function App() {
           : `Kolom kota "${trimmed}" ditambahkan.`
       );
     } catch (err) {
-      pushToast('err', err instanceof Error ? err.message : 'Gagal menambah kota.');
+      pushToast('err', extractFriendlyFirestoreError(err));
     } finally {
       setSavingCity(false);
     }
   };
 
   const handleRenameCity = async (cityId: string) => {
+    if (!requireSignedInUser()) return;
     const trimmed = editingCityName.trim();
     if (!trimmed) {
       setEditingCityId(null);
       return;
     }
     try {
-      const next = renameCityLocal(db, cityId, trimmed);
-      setDb(next);
+      await renameCityFirestore(cityId, trimmed);
       setEditingCityId(null);
       pushToast('ok', `Nama kota diubah menjadi "${trimmed}".`);
     } catch (err) {
-      pushToast('err', err instanceof Error ? err.message : 'Gagal mengubah nama kota.');
+      pushToast('err', extractFriendlyFirestoreError(err));
     }
   };
 
   const handleDeleteCity = async (cityId: string) => {
+    const activeUser = requireSignedInUser();
+    if (!activeUser) return;
     try {
-      const next = await deleteCityLocal(db, cityId);
-      setDb(next);
+      const { deletedNextcloudPaths } = await deleteCityFirestore(db, cityId);
       setConfirmDeleteCityId(null);
+      if (deletedNextcloudPaths.length > 0 && isNextcloudProxyConfigured()) {
+        const idToken = await activeUser.getIdToken();
+        for (const p of deletedNextcloudPaths) {
+          void deleteFileFromNextcloud({ nextcloudPath: p, idToken });
+        }
+      }
       pushToast('ok', 'Kolom kota dihapus.');
     } catch (err) {
-      pushToast('err', err instanceof Error ? err.message : 'Gagal menghapus kota.');
+      pushToast('err', extractFriendlyFirestoreError(err));
     }
   };
 
@@ -442,14 +624,44 @@ export default function App() {
               </button>
             </nav>
 
-            <button
-              type="button"
-              onClick={() => setShowAddCityModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C5C] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#0B3B47] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C] whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Tambah Kota
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {user ? (
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  disabled={authBusy}
+                  title={`Keluar dari ${user.email || 'Google'}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <LogOut className="h-3.5 w-3.5 text-slate-500" />
+                  <span className="hidden sm:inline">
+                    {user.displayName?.split(' ')[0] || 'Keluar'}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleSignIn()}
+                  disabled={authBusy}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <LogIn className="h-3.5 w-3.5 text-[#0F4C5C]" />
+                  Masuk Google
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (!requireSignedInUser()) return;
+                  setShowAddCityModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C5C] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#0B3B47] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4C5C] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Tambah Kota
+              </button>
+            </div>
           </div>
         </div>
       </header>
@@ -736,7 +948,16 @@ export default function App() {
         </section>
 
         {/* City Columns Board */}
-        {visibleCities.length === 0 ? (
+        {loadingDb ? (
+          <div className="rounded-2xl border border-slate-200 bg-white px-6 py-14 text-center text-xs text-slate-500">
+            Menyinkronkan data perjalanan dari Firestore...
+          </div>
+        ) : dbError ? (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 px-6 py-10 text-center">
+            <p className="text-sm font-semibold text-rose-800">Gagal memuat data Firestore</p>
+            <p className="mt-1 text-xs text-rose-700">{dbError}</p>
+          </div>
+        ) : visibleCities.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
             <MapPin className="mx-auto h-7 w-7 text-slate-300" />
             <p className="mt-3 text-sm font-semibold text-slate-800">
@@ -747,25 +968,43 @@ export default function App() {
             <p className="mt-1 text-xs text-slate-500">
               {normalizedQuery || ratingFilter !== 'all'
                 ? 'Coba ubah kata kunci pencarian atau reset filter.'
-                : 'Tambahkan kota pertama untuk mulai menyusun daftar perjalanan bersama.'}
+                : user
+                  ? 'Tambahkan kota pertama atau muat data contoh untuk mulai.'
+                  : 'Masuk dengan Google untuk mulai menambahkan kota & tempat.'}
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                if (normalizedQuery || ratingFilter !== 'all' || cityFilterId !== 'all') {
-                  setSearchQuery('');
-                  setRatingFilter('all');
-                  setCityFilterId('all');
-                } else {
-                  setShowAddCityModal(true);
-                }
-              }}
-              className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C5C] px-4 py-2 text-xs font-medium text-white hover:bg-[#0B3B47] cursor-pointer"
-            >
-              {normalizedQuery || ratingFilter !== 'all' || cityFilterId !== 'all'
-                ? 'Reset Filter'
-                : 'Tambah Kota Pertama'}
-            </button>
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (normalizedQuery || ratingFilter !== 'all' || cityFilterId !== 'all') {
+                    setSearchQuery('');
+                    setRatingFilter('all');
+                    setCityFilterId('all');
+                  } else if (!user) {
+                    void handleSignIn();
+                  } else {
+                    setShowAddCityModal(true);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C5C] px-4 py-2 text-xs font-medium text-white hover:bg-[#0B3B47] cursor-pointer"
+              >
+                {normalizedQuery || ratingFilter !== 'all' || cityFilterId !== 'all'
+                  ? 'Reset Filter'
+                  : user
+                    ? 'Tambah Kota Pertama'
+                    : 'Masuk Google'}
+              </button>
+              {user && db.cities.length === 0 && !normalizedQuery && ratingFilter === 'all' && (
+                <button
+                  type="button"
+                  disabled={seeding}
+                  onClick={() => void handleSeedStarter()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+                >
+                  {seeding ? 'Memuat...' : 'Muat Data Contoh'}
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <section

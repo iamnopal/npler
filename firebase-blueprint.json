@@ -1,0 +1,281 @@
+{
+  "entities": {
+    "City": {
+      "title": "City",
+      "description": "Kolom kota pada daftar perjalanan bersama (tanpa PII).",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Nama kota tujuan."
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[a-z0-9-]+$",
+          "description": "Slug kota untuk folder Nextcloud."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Nama tampilan kontributor pembuat kota."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID Firebase Auth pembuat dokumen."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Penanda bahwa kota tampil di papan bersama."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat kota dibuat."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat kota terakhir diperbarui."
+        }
+      },
+      "required": [
+        "name",
+        "slug",
+        "createdBy",
+        "createdByUid",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Place": {
+      "title": "Place",
+      "description": "Item tempat wisata/kuliner di bawah suatu kota (tanpa PII).",
+      "type": "object",
+      "properties": {
+        "cityId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID dokumen kota induk di koleksi cities."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nama tempat."
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500,
+          "description": "Catatan singkat opsional."
+        },
+        "rating": {
+          "type": "integer",
+          "description": "Nilai bintang 1..5 atau null jika belum dinilai."
+        },
+        "visitedDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Tanggal kunjungan YYYY-MM-DD atau null."
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Nama tampilan kontributor."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID Firebase Auth pembuat tempat."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Penanda bahwa tempat tampil di papan bersama."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat tempat dibuat."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat tempat terakhir diperbarui."
+        }
+      },
+      "required": [
+        "cityId",
+        "name",
+        "notes",
+        "rating",
+        "visitedDate",
+        "addedBy",
+        "createdByUid",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Media": {
+      "title": "Media",
+      "description": "Metadata foto/video yang file aslinya disimpan di Nextcloud (atau aset starter).",
+      "type": "object",
+      "properties": {
+        "placeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID dokumen tempat induk di koleksi places."
+        },
+        "cityId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID dokumen kota induk di koleksi cities."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["image", "video"],
+          "description": "Jenis media foto atau video."
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "URL tampilan media (URL proxy Nextcloud atau nama file starter)."
+        },
+        "filename": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Nama file aman di server Nextcloud / starter."
+        },
+        "originalName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Nama file asli yang diunggah."
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Tipe MIME media."
+        },
+        "size": {
+          "type": "integer",
+          "description": "Ukuran file dalam byte (0..52428800)."
+        },
+        "uploadedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Nama tampilan pengunggah."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID Firebase Auth pengunggah."
+        },
+        "nextcloudStatus": {
+          "type": "string",
+          "enum": ["backed_up", "pending", "failed", "unconfigured"],
+          "description": "Status penyimpanan di Nextcloud."
+        },
+        "nextcloudPath": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300,
+          "description": "Path file di WebDAV Nextcloud."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["upload", "starter"],
+          "description": "Sumber media (unggahan Nextcloud atau foto contoh bawaan)."
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Penanda bahwa media tampil di papan bersama."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat metadata media dibuat."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp saat metadata media terakhir diperbarui."
+        }
+      },
+      "required": [
+        "placeId",
+        "cityId",
+        "type",
+        "url",
+        "filename",
+        "originalName",
+        "mimeType",
+        "size",
+        "uploadedBy",
+        "createdByUid",
+        "nextcloudStatus",
+        "nextcloudPath",
+        "source",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Dokumen penanda admin (hanya dikelola dari server/console).",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "description": "Peran admin."
+        }
+      },
+      "required": ["role"]
+    }
+  },
+  "firestore": {
+    "/cities/{cityId}": {
+      "schema": { "$ref": "#/entities/City" },
+      "description": "Koleksi kolom kota yang tampil sinkron di semua browser."
+    },
+    "/places/{placeId}": {
+      "schema": { "$ref": "#/entities/Place" },
+      "description": "Koleksi tempat per kota dengan rating dan tanggal kunjungan."
+    },
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/Media" },
+      "description": "Koleksi metadata foto dan video yang file aslinya disimpan di Nextcloud."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Daftar UID admin terpercaya (read-only bagi pemilik UID)."
+    }
+  }
+}

@@ -1,0 +1,329 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Hardened Primitives
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified()
+        && request.auth.token.email == 'mafudinhadi12@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin()
+        || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isOptionalDate(val) {
+      return val == null
+        || (val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$'));
+    }
+
+    function isOptionalRating(val) {
+      return val == null
+        || (val is int && val >= 1 && val <= 5);
+    }
+
+    function isValidMediaUrl(val) {
+      return val is string
+        && val.size() >= 1
+        && val.size() <= 1000
+        && (
+          val.matches('^https?://[^\\s]+$')
+          || val.matches('^[a-zA-Z0-9._-]+$')
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints (Called on both create and update)
+    // -------------------------------------------------------------------------
+    function isValidCity(data) {
+      return data.keys().hasAll([
+          'name',
+          'slug',
+          'createdBy',
+          'createdByUid',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'name',
+          'slug',
+          'createdBy',
+          'createdByUid',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 60
+        && data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 60 && data.slug.matches('^[a-z0-9-]+$')
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 40
+        && data.createdByUid is string && isValidId(data.createdByUid)
+        && data.isPublic is bool && data.isPublic == true
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPlace(data) {
+      return data.keys().hasAll([
+          'cityId',
+          'name',
+          'notes',
+          'rating',
+          'visitedDate',
+          'addedBy',
+          'createdByUid',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'cityId',
+          'name',
+          'notes',
+          'rating',
+          'visitedDate',
+          'addedBy',
+          'createdByUid',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.cityId is string && isValidId(data.cityId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.notes is string && data.notes.size() <= 500
+        && isOptionalRating(data.rating)
+        && isOptionalDate(data.visitedDate)
+        && data.addedBy is string && data.addedBy.size() >= 1 && data.addedBy.size() <= 40
+        && data.createdByUid is string && isValidId(data.createdByUid)
+        && data.isPublic is bool && data.isPublic == true
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMedia(data) {
+      return data.keys().hasAll([
+          'placeId',
+          'cityId',
+          'type',
+          'url',
+          'filename',
+          'originalName',
+          'mimeType',
+          'size',
+          'uploadedBy',
+          'createdByUid',
+          'nextcloudStatus',
+          'nextcloudPath',
+          'source',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'placeId',
+          'cityId',
+          'type',
+          'url',
+          'filename',
+          'originalName',
+          'mimeType',
+          'size',
+          'uploadedBy',
+          'createdByUid',
+          'nextcloudStatus',
+          'nextcloudPath',
+          'source',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.placeId is string && isValidId(data.placeId)
+        && data.cityId is string && isValidId(data.cityId)
+        && (data.type == 'image' || data.type == 'video')
+        && isValidMediaUrl(data.url)
+        && data.filename is string && data.filename.size() >= 1 && data.filename.size() <= 160
+        && data.originalName is string && data.originalName.size() >= 1 && data.originalName.size() <= 160
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 100
+        && data.size is int && data.size >= 0 && data.size <= 52428800
+        && data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 40
+        && data.createdByUid is string && isValidId(data.createdByUid)
+        && (data.nextcloudStatus == 'backed_up'
+          || data.nextcloudStatus == 'pending'
+          || data.nextcloudStatus == 'failed'
+          || data.nextcloudStatus == 'unconfigured')
+        && data.nextcloudPath is string && data.nextcloudPath.size() <= 300
+        && (data.source == 'upload' || data.source == 'starter')
+        && data.isPublic is bool && data.isPublic == true
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // /admins/{uid} (Read-only to self, no client writes)
+    // -------------------------------------------------------------------------
+    match /admins/{uid} {
+      allow get: if isVerified() && isValidId(uid) && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // /cities/{cityId}
+    // -------------------------------------------------------------------------
+    match /cities/{cityId} {
+      allow get: if isValidId(cityId) && (
+        existing().isPublic == true
+        || (isSignedIn() && existing().createdByUid == request.auth.uid)
+        || isAdmin()
+      );
+      allow list: if existing().isPublic == true
+        || (isSignedIn() && existing().createdByUid == request.auth.uid)
+        || isAdmin();
+
+      allow create: if isVerified()
+        && isValidId(cityId)
+        && isValidCity(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(cityId)
+        && isValidCity(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Owner or Admin can rename/update city
+          ((existing().createdByUid == request.auth.uid || isAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'updatedAt']))
+          // Tier 2: Verified collaborator can rename city
+          || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])
+        );
+
+      allow delete: if isVerified()
+        && isValidId(cityId)
+        && (existing().createdByUid == request.auth.uid || isAdmin());
+    }
+
+    // -------------------------------------------------------------------------
+    // /places/{placeId}
+    // -------------------------------------------------------------------------
+    match /places/{placeId} {
+      allow get: if isValidId(placeId) && (
+        existing().isPublic == true
+        || (isSignedIn() && existing().createdByUid == request.auth.uid)
+        || isAdmin()
+      );
+      allow list: if existing().isPublic == true
+        || (isSignedIn() && existing().createdByUid == request.auth.uid)
+        || isAdmin();
+
+      allow create: if isVerified()
+        && isValidId(placeId)
+        && isValidPlace(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/cities/$(incoming().cityId));
+
+      allow update: if isVerified()
+        && isValidId(placeId)
+        && isValidPlace(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Owner or Admin full edit
+          ((existing().createdByUid == request.auth.uid || isAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'cityId', 'name', 'notes', 'rating', 'visitedDate', 'addedBy', 'updatedAt'
+            ])
+            && exists(/databases/$(database)/documents/cities/$(incoming().cityId)))
+          // Tier 2: Verified collaborator quick rating update
+          || incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'updatedAt'])
+          // Tier 2: Verified collaborator visited date update
+          || incoming().diff(existing()).affectedKeys().hasOnly(['visitedDate', 'updatedAt'])
+          // Tier 2: Verified collaborator details update
+          || (incoming().diff(existing()).affectedKeys().hasOnly([
+                'cityId', 'name', 'notes', 'rating', 'visitedDate', 'addedBy', 'updatedAt'
+              ])
+              && exists(/databases/$(database)/documents/cities/$(incoming().cityId)))
+        );
+
+      allow delete: if isVerified()
+        && isValidId(placeId)
+        && (existing().createdByUid == request.auth.uid || isAdmin());
+    }
+
+    // -------------------------------------------------------------------------
+    // /media/{mediaId}
+    // -------------------------------------------------------------------------
+    match /media/{mediaId} {
+      allow get: if isValidId(mediaId) && (
+        existing().isPublic == true
+        || (isSignedIn() && existing().createdByUid == request.auth.uid)
+        || isAdmin()
+      );
+      allow list: if existing().isPublic == true
+        || (isSignedIn() && existing().createdByUid == request.auth.uid)
+        || isAdmin();
+
+      allow create: if isVerified()
+        && isValidId(mediaId)
+        && isValidMedia(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/cities/$(incoming().cityId))
+        && exists(/databases/$(database)/documents/places/$(incoming().placeId));
+
+      allow update: if isVerified()
+        && isValidId(mediaId)
+        && isValidMedia(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().placeId == existing().placeId
+        && incoming().cityId == existing().cityId
+        && incoming().updatedAt == request.time
+        && (existing().createdByUid == request.auth.uid || isAdmin())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'url', 'nextcloudStatus', 'nextcloudPath', 'updatedAt'
+        ]);
+
+      allow delete: if isVerified()
+        && isValidId(mediaId)
+        && (existing().createdByUid == request.auth.uid || isAdmin());
+    }
+  }
+}
