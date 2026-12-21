@@ -1,0 +1,6 @@
+{
+  "name": "Travel List",
+  "description": "Daftar perjalanan kolaboratif per kota dengan kolase foto & video, rating bintang fleksibel, backup Nextcloud, dan siap tayang di subdomain cPanel laraseastudio.co-id.id.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

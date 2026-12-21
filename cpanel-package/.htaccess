@@ -1,0 +1,30 @@
+Options -Indexes
+
+# Lindungi file konfigurasi & sensitif agar tidak bisa dibuka dari browser
+<FilesMatch "^(config\.php|config\.example\.php|\.env|.*\.tmp)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /
+
+  # Arahkan seluruh request /api/* ke api.php
+  RewriteRule ^api/(.*)$ api.php?route=$1 [QSA,L]
+
+  # Jangan rewrite file & folder yang memang ada
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [L]
+
+  # Blok akses langsung ke folder data/
+  RewriteRule ^data/ - [F,L]
+
+  # Fallback SPA ke index.html
+  RewriteRule ^ index.html [L]
+</IfModule>

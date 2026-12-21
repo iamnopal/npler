@@ -1,0 +1,32 @@
+===========================================================
+CARA INSTALL MUDAH DI CPANEL (TANPA TERMINAL / TANPA NODE.JS)
+Subdomain: https://travel.laraseastudio.co-id.id/
+===========================================================
+
+1. BUAT SUBDOMAIN DI CPANEL
+   - Login ke cPanel hosting laraseastudio.co-id.id
+   - Buka menu "Domains" -> "Create A New Domain"
+   - Isi Domain: travel.laraseastudio.co-id.id
+   - Matikan centang "Share document root" -> klik Submit
+   - Buka "SSL/TLS Status" -> centang subdomain -> klik "Run AutoSSL"
+
+2. UPLOAD & EXTRACT ZIP
+   - Buka "File Manager" di cPanel
+   - Masuk ke folder subdomain: travel.laraseastudio.co-id.id/
+   - Klik "Upload" -> pilih file "larasea-travel-cpanel.zip"
+   - Kembali ke File Manager -> klik kanan file ZIP -> "Extract"
+
+3. JALANKAN INSTALLER 1-KLIK
+   - Buka browser: https://travel.laraseastudio.co-id.id/install.php
+   - Pastikan semua status berwarna hijau ("Siap" / "Aktif")
+   - (Opsional) Masukkan URL, Username, dan App Password Nextcloud
+   - Klik "Selesaikan Instalasi"
+   - Klik "Hapus file install.php & Buka Aplikasi"
+
+SELESAI! Website travel list kolaboratif Anda langsung online.
+
+Catatan Backup Nextcloud:
+- Jika belum diisi saat instalasi, Anda bisa mengedit file config.php
+  kapan saja lewat cPanel File Manager.
+- Semua data daftar tempat tersimpan di folder data/travel-data.json
+  dan file foto/video lokal tersimpan di folder data/uploads/.
