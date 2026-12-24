@@ -1,6 +1,10 @@
 import { Film, Image as ImageIcon, Loader2, Play } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { decodeHeicUrlToObjectUrl, getCachedDecodedHeicUrl } from '../lib/heicConverter';
+import {
+  decodeHeicUrlToObjectUrl,
+  getCachedDecodedHeicUrl,
+  isLikelyNativeHeicBrowser,
+} from '../lib/heicConverter';
 import { getMediaFormatLabel, isHeicMedia, isRawMedia } from '../lib/nextcloudClient';
 import type { MediaItem } from '../types';
 
@@ -18,20 +22,59 @@ export function MediaThumb({
   showVideoBadge = true,
 }: MediaThumbProps) {
   const heicFile = isHeicMedia(item.originalName || item.filename, item.mimeType);
-  const [resolvedUrl, setResolvedUrl] = useState<string>(() =>
-    heicFile ? getCachedDecodedHeicUrl(item.url) || item.url : item.url
-  );
-  const [decodingHeic, setDecodingHeic] = useState(false);
+  const cachedHeic = heicFile ? getCachedDecodedHeicUrl(item.url) : null;
+  const shouldEagerDecodeHeic = heicFile && !cachedHeic && !isLikelyNativeHeicBrowser();
+
+  const [resolvedUrl, setResolvedUrl] = useState<string>(() => cachedHeic || item.url);
+  const [decodingHeic, setDecodingHeic] = useState<boolean>(shouldEagerDecodeHeic);
   const [broken, setBroken] = useState(false);
   const attemptedHeicDecode = useRef(false);
   const currentUrlRef = useRef(item.url);
 
   useEffect(() => {
     currentUrlRef.current = item.url;
-    attemptedHeicDecode.current = false;
     setBroken(false);
-    setDecodingHeic(false);
-    setResolvedUrl(heicFile ? getCachedDecodedHeicUrl(item.url) || item.url : item.url);
+
+    if (!heicFile) {
+      attemptedHeicDecode.current = false;
+      setDecodingHeic(false);
+      setResolvedUrl(item.url);
+      return () => {
+        currentUrlRef.current = '';
+      };
+    }
+
+    const cached = getCachedDecodedHeicUrl(item.url);
+    if (cached) {
+      attemptedHeicDecode.current = true;
+      setDecodingHeic(false);
+      setResolvedUrl(cached);
+      return () => {
+        currentUrlRef.current = '';
+      };
+    }
+
+    if (!isLikelyNativeHeicBrowser()) {
+      const targetUrl = item.url;
+      attemptedHeicDecode.current = true;
+      setDecodingHeic(true);
+      void decodeHeicUrlToObjectUrl(targetUrl)
+        .then((objUrl) => {
+          if (currentUrlRef.current !== targetUrl) return;
+          setResolvedUrl(objUrl);
+          setDecodingHeic(false);
+        })
+        .catch(() => {
+          if (currentUrlRef.current !== targetUrl) return;
+          setDecodingHeic(false);
+          setBroken(true);
+        });
+    } else {
+      attemptedHeicDecode.current = false;
+      setDecodingHeic(false);
+      setResolvedUrl(item.url);
+    }
+
     return () => {
       currentUrlRef.current = '';
     };

@@ -424,6 +424,12 @@ if ($action === 'upload' && $method === 'POST') {
 
 // 3. Stream media from Nextcloud (supports Range requests for video playback)
 if ($action === 'file' && $method === 'GET') {
+    // Public read-only media (no cookies/auth): allow CORS fetch for browser HEIC decoding from any origin.
+    header('Access-Control-Allow-Origin: *', true);
+    header('Access-Control-Allow-Methods: GET, OPTIONS', true);
+    header('Access-Control-Allow-Headers: Range', true);
+    header('Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges', true);
+
     $path = (string) ($_GET['path'] ?? '');
     if (!is_valid_backup_subpath($ncRoot, $path)) {
         http_response_code(400);

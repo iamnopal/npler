@@ -8,11 +8,17 @@ import {
   Film,
   Image as ImageIcon,
   Loader2,
+  RefreshCw,
   Trash2,
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { decodeHeicUrlToObjectUrl, getCachedDecodedHeicUrl } from '../lib/heicConverter';
+import {
+  decodeHeicUrlToObjectUrl,
+  formatHeicDecodeError,
+  getCachedDecodedHeicUrl,
+  isLikelyNativeHeicBrowser,
+} from '../lib/heicConverter';
 import { getMediaFormatLabel, isHeicMedia, isRawMedia } from '../lib/nextcloudClient';
 import type { MediaItem } from '../types';
 
@@ -81,8 +87,10 @@ export function LightboxModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [mediaError, setMediaError] = useState(false);
+  const [mediaErrorDetail, setMediaErrorDetail] = useState('');
   const [decodingHeic, setDecodingHeic] = useState(false);
   const [resolvedUrl, setResolvedUrl] = useState<string>('');
+  const [retryCount, setRetryCount] = useState(0);
   const attemptedHeicRef = useRef(false);
   const activeUrlRef = useRef('');
 
@@ -97,22 +105,66 @@ export function LightboxModal({
     : false;
 
   useEffect(() => {
+    setRetryCount(0);
+  }, [activeIndex, activeMediaId]);
+
+  useEffect(() => {
     activeUrlRef.current = activeMediaUrl;
     setConfirmDelete(false);
     setMediaError(false);
-    setDecodingHeic(false);
-    attemptedHeicRef.current = false;
+    setMediaErrorDetail('');
     if (!activeMediaUrl) {
+      attemptedHeicRef.current = false;
+      setDecodingHeic(false);
       setResolvedUrl('');
       return;
     }
-    setResolvedUrl(
-      activeMediaIsHeic ? getCachedDecodedHeicUrl(activeMediaUrl) || activeMediaUrl : activeMediaUrl
-    );
+
+    if (!activeMediaIsHeic) {
+      attemptedHeicRef.current = false;
+      setDecodingHeic(false);
+      setResolvedUrl(activeMediaUrl);
+      return () => {
+        activeUrlRef.current = '';
+      };
+    }
+
+    const cached = getCachedDecodedHeicUrl(activeMediaUrl);
+    if (cached) {
+      attemptedHeicRef.current = true;
+      setDecodingHeic(false);
+      setResolvedUrl(cached);
+      return () => {
+        activeUrlRef.current = '';
+      };
+    }
+
+    if (!isLikelyNativeHeicBrowser() || retryCount > 0) {
+      const targetUrl = activeMediaUrl;
+      attemptedHeicRef.current = true;
+      setDecodingHeic(true);
+      void decodeHeicUrlToObjectUrl(targetUrl)
+        .then((objUrl) => {
+          if (activeUrlRef.current !== targetUrl) return;
+          setResolvedUrl(objUrl);
+          setDecodingHeic(false);
+        })
+        .catch((err) => {
+          if (activeUrlRef.current !== targetUrl) return;
+          setDecodingHeic(false);
+          setMediaErrorDetail(formatHeicDecodeError(err));
+          setMediaError(true);
+        });
+    } else {
+      attemptedHeicRef.current = false;
+      setDecodingHeic(false);
+      setResolvedUrl(activeMediaUrl);
+    }
+
     return () => {
       activeUrlRef.current = '';
     };
-  }, [activeIndex, activeMediaId, activeMediaUrl, activeMediaIsHeic]);
+  }, [activeIndex, activeMediaId, activeMediaUrl, activeMediaIsHeic, retryCount]);
 
   useEffect(() => {
     if (activeIndex === null) return;
@@ -218,9 +270,10 @@ export function LightboxModal({
                   setResolvedUrl(objUrl);
                   setDecodingHeic(false);
                 })
-                .catch(() => {
+                .catch((err) => {
                   if (activeUrlRef.current !== targetUrl) return;
                   setDecodingHeic(false);
+                  setMediaErrorDetail(formatHeicDecodeError(err));
                   setMediaError(true);
                 });
               return;
@@ -259,16 +312,33 @@ export function LightboxModal({
                   Browser ini belum dapat memutar atau menampilkan pratinjau {fmt} secara langsung.
                   File asli tetap tersimpan aman — unduh untuk melihatnya.
                 </p>
-                <a
-                  href={current.media.url}
-                  download={current.media.originalName}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#0F4C5C] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#146478]"
-                >
-                  <Download className="h-4 w-4" />
-                  Unduh File Asli ({formatBytes(current.media.size)})
-                </a>
+                {mediaErrorDetail && (
+                  <p className="mt-2 rounded-lg border border-rose-400/20 bg-rose-500/10 px-3 py-1.5 font-mono text-[11px] leading-snug text-rose-200 break-words">
+                    {mediaErrorDetail}
+                  </p>
+                )}
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                  {heicImage && (
+                    <button
+                      type="button"
+                      onClick={() => setRetryCount((c) => c + 1)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-white/20 cursor-pointer"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      Coba Lagi
+                    </button>
+                  )}
+                  <a
+                    href={current.media.url}
+                    download={current.media.originalName}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 rounded-lg bg-[#0F4C5C] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#146478]"
+                  >
+                    <Download className="h-4 w-4" />
+                    Unduh File Asli ({formatBytes(current.media.size)})
+                  </a>
+                </div>
               </div>
             );
           }
