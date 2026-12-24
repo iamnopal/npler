@@ -7,11 +7,13 @@ import {
   Download,
   Film,
   Image as ImageIcon,
+  Loader2,
   Trash2,
   X,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { getMediaFormatLabel, isRawMedia } from '../lib/nextcloudClient';
+import { useEffect, useRef, useState } from 'react';
+import { decodeHeicUrlToObjectUrl, getCachedDecodedHeicUrl } from '../lib/heicConverter';
+import { getMediaFormatLabel, isHeicMedia, isRawMedia } from '../lib/nextcloudClient';
 import type { MediaItem } from '../types';
 
 export interface LightboxEntry {
@@ -79,11 +81,38 @@ export function LightboxModal({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [mediaError, setMediaError] = useState(false);
+  const [decodingHeic, setDecodingHeic] = useState(false);
+  const [resolvedUrl, setResolvedUrl] = useState<string>('');
+  const attemptedHeicRef = useRef(false);
+  const activeUrlRef = useRef('');
+
+  const activeEntry = activeIndex !== null ? entries[activeIndex] ?? null : null;
+  const activeMediaId = activeEntry?.media.id ?? '';
+  const activeMediaUrl = activeEntry?.media.url ?? '';
+  const activeMediaIsHeic = activeEntry
+    ? isHeicMedia(
+        activeEntry.media.originalName || activeEntry.media.filename,
+        activeEntry.media.mimeType
+      )
+    : false;
 
   useEffect(() => {
+    activeUrlRef.current = activeMediaUrl;
     setConfirmDelete(false);
     setMediaError(false);
-  }, [activeIndex]);
+    setDecodingHeic(false);
+    attemptedHeicRef.current = false;
+    if (!activeMediaUrl) {
+      setResolvedUrl('');
+      return;
+    }
+    setResolvedUrl(
+      activeMediaIsHeic ? getCachedDecodedHeicUrl(activeMediaUrl) || activeMediaUrl : activeMediaUrl
+    );
+    return () => {
+      activeUrlRef.current = '';
+    };
+  }, [activeIndex, activeMediaId, activeMediaUrl, activeMediaIsHeic]);
 
   useEffect(() => {
     if (activeIndex === null) return;
@@ -173,6 +202,42 @@ export function LightboxModal({
             current.media.originalName || current.media.filename,
             current.media.mimeType
           );
+          const heicImage = isHeicMedia(
+            current.media.originalName || current.media.filename,
+            current.media.mimeType
+          );
+
+          const handleLightboxImageError = () => {
+            if (heicImage && !attemptedHeicRef.current) {
+              const targetUrl = current.media.url;
+              attemptedHeicRef.current = true;
+              setDecodingHeic(true);
+              void decodeHeicUrlToObjectUrl(targetUrl)
+                .then((objUrl) => {
+                  if (activeUrlRef.current !== targetUrl) return;
+                  setResolvedUrl(objUrl);
+                  setDecodingHeic(false);
+                })
+                .catch(() => {
+                  if (activeUrlRef.current !== targetUrl) return;
+                  setDecodingHeic(false);
+                  setMediaError(true);
+                });
+              return;
+            }
+            setMediaError(true);
+          };
+
+          if (decodingHeic) {
+            return (
+              <div className="flex flex-col items-center justify-center gap-3 text-slate-200">
+                <Loader2 className="h-8 w-8 animate-spin text-teal-300" />
+                <p className="text-xs text-slate-300">
+                  Memuat pratinjau {fmt}...
+                </p>
+              </div>
+            );
+          }
 
           if (mediaError || rawImage) {
             return (
@@ -225,10 +290,10 @@ export function LightboxModal({
           return (
             <img
               key={current.media.id}
-              src={current.media.url}
+              src={resolvedUrl || current.media.url}
               alt={`${current.cityName} — ${current.placeName}`}
               referrerPolicy="no-referrer"
-              onError={() => setMediaError(true)}
+              onError={handleLightboxImageError}
               className="max-h-full max-w-full rounded-lg object-contain shadow-2xl"
             />
           );

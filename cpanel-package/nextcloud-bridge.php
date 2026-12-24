@@ -458,6 +458,7 @@ if ($action === 'file' && $method === 'GET') {
         },
     ]);
 
+    header('Vary: Origin');
     header('Cache-Control: public, max-age=604800');
     curl_exec($ch);
     curl_close($ch);

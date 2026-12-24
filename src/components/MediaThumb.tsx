@@ -1,6 +1,7 @@
-import { Film, Image as ImageIcon, Play } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { getMediaFormatLabel, isRawMedia } from '../lib/nextcloudClient';
+import { Film, Image as ImageIcon, Loader2, Play } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { decodeHeicUrlToObjectUrl, getCachedDecodedHeicUrl } from '../lib/heicConverter';
+import { getMediaFormatLabel, isHeicMedia, isRawMedia } from '../lib/nextcloudClient';
 import type { MediaItem } from '../types';
 
 interface MediaThumbProps {
@@ -16,14 +17,62 @@ export function MediaThumb({
   className = 'h-full w-full',
   showVideoBadge = true,
 }: MediaThumbProps) {
+  const heicFile = isHeicMedia(item.originalName || item.filename, item.mimeType);
+  const [resolvedUrl, setResolvedUrl] = useState<string>(() =>
+    heicFile ? getCachedDecodedHeicUrl(item.url) || item.url : item.url
+  );
+  const [decodingHeic, setDecodingHeic] = useState(false);
   const [broken, setBroken] = useState(false);
+  const attemptedHeicDecode = useRef(false);
+  const currentUrlRef = useRef(item.url);
 
   useEffect(() => {
+    currentUrlRef.current = item.url;
+    attemptedHeicDecode.current = false;
     setBroken(false);
-  }, [item.id, item.url]);
+    setDecodingHeic(false);
+    setResolvedUrl(heicFile ? getCachedDecodedHeicUrl(item.url) || item.url : item.url);
+    return () => {
+      currentUrlRef.current = '';
+    };
+  }, [item.id, item.url, heicFile]);
 
   const formatLabel = getMediaFormatLabel(item.originalName || item.filename, item.mimeType);
   const rawImage = isRawMedia(item.originalName || item.filename, item.mimeType);
+
+  const handleImageError = () => {
+    if (heicFile && !attemptedHeicDecode.current) {
+      const targetUrl = item.url;
+      attemptedHeicDecode.current = true;
+      setDecodingHeic(true);
+      void decodeHeicUrlToObjectUrl(targetUrl)
+        .then((objUrl) => {
+          if (currentUrlRef.current !== targetUrl) return;
+          setResolvedUrl(objUrl);
+          setDecodingHeic(false);
+        })
+        .catch(() => {
+          if (currentUrlRef.current !== targetUrl) return;
+          setDecodingHeic(false);
+          setBroken(true);
+        });
+      return;
+    }
+    setBroken(true);
+  };
+
+  if (decodingHeic) {
+    return (
+      <div
+        className={`flex flex-col items-center justify-center gap-1 bg-slate-100 text-slate-500 p-1.5 text-center ${className}`}
+      >
+        <Loader2 className="h-4 w-4 animate-spin text-[#0F4C5C]" />
+        <span className="font-mono text-[9px] font-semibold tracking-wider text-slate-600">
+          {formatLabel}
+        </span>
+      </div>
+    );
+  }
 
   if (broken || rawImage) {
     return (
@@ -66,11 +115,11 @@ export function MediaThumb({
 
   return (
     <img
-      src={item.url}
+      src={resolvedUrl}
       alt={alt}
       loading="lazy"
       referrerPolicy="no-referrer"
-      onError={() => setBroken(true)}
+      onError={handleImageError}
       className={`object-cover ${className}`}
     />
   );

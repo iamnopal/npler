@@ -1,4 +1,7 @@
 import type { MediaType } from '../types';
+import { convertHeicFileToJpeg, isHeicMedia } from './heicConverter';
+
+export { isHeicMedia };
 
 const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB per file
 
@@ -214,6 +217,7 @@ export interface NextcloudUploadResult {
   url: string;
   nextcloudPath: string;
   filename: string;
+  originalName: string;
   mimeType: string;
   size: number;
   type: MediaType;
@@ -233,9 +237,15 @@ export async function uploadFileToNextcloud(params: {
     throw new Error('Endpoint proxy Nextcloud (VITE_NEXTCLOUD_PROXY_URL) belum dikonfigurasi.');
   }
 
-  const validated = validateMediaFile(params.file);
+  // Validate original file first, then auto-convert HEIC/HEIF to JPEG so every browser displays it instantly.
+  validateMediaFile(params.file);
+  const uploadFile = isHeicMedia(params.file.name, params.file.type)
+    ? await convertHeicFileToJpeg(params.file)
+    : params.file;
+  const validated = validateMediaFile(uploadFile);
+
   const form = new FormData();
-  form.append('file', params.file);
+  form.append('file', uploadFile);
   form.append('citySlug', params.citySlug);
   form.append('cityId', params.cityId);
   form.append('placeId', params.placeId);
@@ -268,7 +278,7 @@ export async function uploadFileToNextcloud(params: {
 
   const url = typeof payload.url === 'string' ? payload.url.trim() : '';
   const nextcloudPath = typeof payload.nextcloudPath === 'string' ? payload.nextcloudPath.trim() : '';
-  const filename = typeof payload.filename === 'string' ? payload.filename.trim() : params.file.name;
+  const filename = typeof payload.filename === 'string' ? payload.filename.trim() : uploadFile.name;
 
   if (!url || !/^https?:\/\/[^\s]+$/i.test(url)) {
     throw new Error('Respons proxy Nextcloud tidak menyertakan URL media yang valid.');
@@ -278,8 +288,9 @@ export async function uploadFileToNextcloud(params: {
     url,
     nextcloudPath,
     filename,
+    originalName: uploadFile.name,
     mimeType: typeof payload.mimeType === 'string' ? payload.mimeType : validated.mimeType,
-    size: typeof payload.size === 'number' && Number.isFinite(payload.size) ? payload.size : params.file.size,
+    size: typeof payload.size === 'number' && Number.isFinite(payload.size) ? payload.size : uploadFile.size,
     type: validated.type,
   };
 }
