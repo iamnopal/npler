@@ -242,31 +242,139 @@ if ($action === 'upload' && $method === 'POST') {
         bridge_json(['error' => 'Ukuran file harus antara 1 byte hingga 50 MB.'], 400);
     }
 
+    $origName = (string) ($f['name'] ?? '');
+    $origExt  = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
+
     $tmpPath = (string) ($f['tmp_name'] ?? '');
     $finfo = function_exists('finfo_open') ? finfo_open(FILEINFO_MIME_TYPE) : false;
-    $detectedMime = $finfo ? (string) finfo_file($finfo, $tmpPath) : (string) ($f['type'] ?? 'application/octet-stream');
+    $detectedMime = $finfo ? strtolower((string) finfo_file($finfo, $tmpPath)) : strtolower((string) ($f['type'] ?? 'application/octet-stream'));
     if ($finfo) finfo_close($finfo);
 
-    $allowedExts = [
-        'image/jpeg'      => 'jpg',
-        'image/png'       => 'png',
-        'image/webp'      => 'webp',
-        'image/gif'       => 'gif',
-        'image/avif'      => 'avif',
-        'image/heic'      => 'heic',
-        'video/mp4'       => 'mp4',
-        'video/webm'      => 'webm',
-        'video/quicktime' => 'mov',
-        'video/x-m4v'     => 'm4v',
+    // Block active web/script/executable payloads unconditionally
+    $blockedMimes = [
+        'text/html',
+        'text/php',
+        'text/x-php',
+        'text/javascript',
+        'application/javascript',
+        'application/x-php',
+        'application/x-httpd-php',
+        'application/xhtml+xml',
+        'application/x-executable',
+        'application/x-sh',
+        'image/svg+xml',
+    ];
+    if (in_array($detectedMime, $blockedMimes, true)) {
+        bridge_json(['error' => "Tipe file tidak diizinkan ($detectedMime)."], 400);
+    }
+
+    $allowedMimeToExt = [
+        'image/jpeg'            => 'jpg',
+        'image/pjpeg'           => 'jpg',
+        'image/png'             => 'png',
+        'image/webp'            => 'webp',
+        'image/gif'             => 'gif',
+        'image/avif'            => 'avif',
+        'image/heic'            => 'heic',
+        'image/heif'            => 'heif',
+        'image/heic-sequence'   => 'heic',
+        'image/heif-sequence'   => 'heif',
+        'image/x-heic'          => 'heic',
+        'image/x-heif'          => 'heif',
+        'image/x-adobe-dng'     => 'dng',
+        'image/x-canon-cr2'     => 'cr2',
+        'image/x-canon-cr3'     => 'cr3',
+        'image/x-nikon-nef'     => 'nef',
+        'image/x-sony-arw'      => 'arw',
+        'image/x-fuji-raf'      => 'raf',
+        'image/x-olympus-orf'   => 'orf',
+        'image/x-panasonic-rw2' => 'rw2',
+        'image/x-panasonic-raw' => 'raw',
+        'image/x-pentax-pef'    => 'pef',
+        'image/x-samsung-srw'   => 'srw',
+        'image/x-dcraw'         => 'raw',
+        'video/mp4'             => 'mp4',
+        'application/mp4'       => 'mp4',
+        'video/webm'            => 'webm',
+        'video/quicktime'       => 'mov',
+        'video/x-m4v'           => 'm4v',
+        'video/x-matroska'      => 'mkv',
+        'video/mkv'             => 'mkv',
+        'application/x-matroska'=> 'mkv',
+        'video/x-msvideo'       => 'avi',
+        'video/avi'             => 'avi',
+        'video/msvideo'         => 'avi',
     ];
 
-    if (!isset($allowedExts[$detectedMime])) {
+    $allowedExtToMime = [
+        'jpg'  => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'png'  => 'image/png',
+        'webp' => 'image/webp',
+        'gif'  => 'image/gif',
+        'avif' => 'image/avif',
+        'heic' => 'image/heic',
+        'heif' => 'image/heif',
+        'raw'  => 'image/x-dcraw',
+        'dng'  => 'image/x-adobe-dng',
+        'cr2'  => 'image/x-canon-cr2',
+        'cr3'  => 'image/x-canon-cr3',
+        'nef'  => 'image/x-nikon-nef',
+        'arw'  => 'image/x-sony-arw',
+        'raf'  => 'image/x-fuji-raf',
+        'orf'  => 'image/x-olympus-orf',
+        'rw2'  => 'image/x-panasonic-rw2',
+        'pef'  => 'image/x-pentax-pef',
+        'srw'  => 'image/x-samsung-srw',
+        'mp4'  => 'video/mp4',
+        'mov'  => 'video/quicktime',
+        'mkv'  => 'video/x-matroska',
+        'avi'  => 'video/x-msvideo',
+        'webm' => 'video/webm',
+        'm4v'  => 'video/x-m4v',
+    ];
+
+    // Generic container MIMEs reported by libmagic for HEIC/HEIF/RAW/MKV/AVI/MOV
+    $genericContainerMimes = [
+        '',
+        'application/octet-stream',
+        'image/tiff',
+        'image/x-tiff',
+        'application/vnd.adobe.dng',
+        'application/x-iso9660-image',
+        'video/unknown',
+        'video/mp4',
+        'application/mp4',
+    ];
+
+    $ext = '';
+    $finalMime = $detectedMime;
+
+    if (isset($allowedMimeToExt[$detectedMime])) {
+        // Keep the user's real allowlisted extension (e.g. .jpeg, .heif, .mov, .dng, .cr2, .raw)
+        if ($origExt !== '' && isset($allowedExtToMime[$origExt])) {
+            $ext = $origExt;
+            if (in_array($detectedMime, $genericContainerMimes, true) && $allowedExtToMime[$origExt] !== $detectedMime) {
+                $finalMime = $allowedExtToMime[$origExt];
+            }
+        } else {
+            $ext = $allowedMimeToExt[$detectedMime];
+        }
+    } elseif ($origExt !== '' && isset($allowedExtToMime[$origExt]) && in_array($detectedMime, $genericContainerMimes, true)) {
+        // Reject disguised script/HTML polyglot payloads when relying on extension fallback
+        $head = @file_get_contents($tmpPath, false, null, 0, 512);
+        if (is_string($head) && preg_match('/<\?php|<\?=|<script|<html|<!doctype\s+html/i', $head)) {
+            bridge_json(['error' => 'Isi file tidak valid atau mencurigakan.'], 400);
+        }
+        $ext = $origExt;
+        $finalMime = $allowedExtToMime[$origExt];
+    } else {
         bridge_json(['error' => "Tipe file tidak didukung ($detectedMime)."], 400);
     }
 
+    $detectedMime = $finalMime;
     $citySlug = slug_safe((string) ($_POST['citySlug'] ?? 'kota'), 'kota');
     $mediaId  = slug_safe((string) ($_POST['mediaId'] ?? ''), 'media-' . bin2hex(random_bytes(5)));
-    $ext      = $allowedExts[$detectedMime];
     $filename = $mediaId . '.' . $ext;
     $remoteDir  = $ncRoot . '/' . $citySlug;
     $remotePath = $remoteDir . '/' . $filename;

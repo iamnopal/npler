@@ -1,5 +1,17 @@
-import { ChevronLeft, ChevronRight, Cloud, CloudOff, Clock, Trash2, X } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Cloud,
+  CloudOff,
+  Clock,
+  Download,
+  Film,
+  Image as ImageIcon,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { getMediaFormatLabel, isRawMedia } from '../lib/nextcloudClient';
 import type { MediaItem } from '../types';
 
 export interface LightboxEntry {
@@ -66,9 +78,11 @@ export function LightboxModal({
 }: LightboxModalProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [mediaError, setMediaError] = useState(false);
 
   useEffect(() => {
     setConfirmDelete(false);
+    setMediaError(false);
   }, [activeIndex]);
 
   useEffect(() => {
@@ -150,24 +164,75 @@ export function LightboxModal({
           </button>
         )}
 
-        {current.media.type === 'video' ? (
-          <video
-            key={current.media.id}
-            src={current.media.url}
-            controls
-            autoPlay
-            playsInline
-            className="max-h-full max-w-full rounded-lg bg-black shadow-2xl"
-          />
-        ) : (
-          <img
-            key={current.media.id}
-            src={current.media.url}
-            alt={`${current.cityName} — ${current.placeName}`}
-            referrerPolicy="no-referrer"
-            className="max-h-full max-w-full rounded-lg object-contain shadow-2xl"
-          />
-        )}
+        {(() => {
+          const fmt = getMediaFormatLabel(
+            current.media.originalName || current.media.filename,
+            current.media.mimeType
+          );
+          const rawImage = isRawMedia(
+            current.media.originalName || current.media.filename,
+            current.media.mimeType
+          );
+
+          if (mediaError || rawImage) {
+            return (
+              <div className="flex max-w-md flex-col items-center justify-center rounded-2xl border border-white/15 bg-white/5 px-8 py-10 text-center">
+                <div className="flex h-14 w-14 items-center justify-center rounded-full bg-white/10 text-slate-200">
+                  {current.media.type === 'video' ? (
+                    <Film className="h-7 w-7" />
+                  ) : (
+                    <ImageIcon className="h-7 w-7" />
+                  )}
+                </div>
+                <p className="mt-4 font-mono text-xs font-semibold tracking-wider text-amber-300">
+                  FORMAT {fmt}
+                </p>
+                <p className="mt-2 text-sm font-medium text-white break-all">
+                  {current.media.originalName}
+                </p>
+                <p className="mt-2 text-xs leading-relaxed text-slate-300">
+                  Browser ini belum dapat memutar atau menampilkan pratinjau {fmt} secara langsung.
+                  File asli tetap tersimpan aman — unduh untuk melihatnya.
+                </p>
+                <a
+                  href={current.media.url}
+                  download={current.media.originalName}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-5 inline-flex items-center gap-2 rounded-lg bg-[#0F4C5C] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#146478]"
+                >
+                  <Download className="h-4 w-4" />
+                  Unduh File Asli ({formatBytes(current.media.size)})
+                </a>
+              </div>
+            );
+          }
+
+          if (current.media.type === 'video') {
+            return (
+              <video
+                key={current.media.id}
+                src={current.media.url}
+                controls
+                autoPlay
+                playsInline
+                onError={() => setMediaError(true)}
+                className="max-h-full max-w-full rounded-lg bg-black shadow-2xl"
+              />
+            );
+          }
+
+          return (
+            <img
+              key={current.media.id}
+              src={current.media.url}
+              alt={`${current.cityName} — ${current.placeName}`}
+              referrerPolicy="no-referrer"
+              onError={() => setMediaError(true)}
+              className="max-h-full max-w-full rounded-lg object-contain shadow-2xl"
+            />
+          );
+        })()}
 
         {entries.length > 1 && (
           <button
@@ -194,9 +259,19 @@ export function LightboxModal({
           )}
         </div>
 
-        {onDeleteMedia && (
-          <div className="flex items-center gap-2">
-            {confirmDelete ? (
+        <div className="flex items-center gap-2">
+          <a
+            href={current.media.url}
+            download={current.media.originalName}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Unduh
+          </a>
+          {onDeleteMedia && (
+            confirmDelete ? (
               <>
                 <span className="text-rose-300">Hapus media ini?</span>
                 <button
@@ -224,9 +299,9 @@ export function LightboxModal({
                 <Trash2 className="h-3.5 w-3.5" />
                 Hapus Media
               </button>
-            )}
-          </div>
-        )}
+            )
+          )}
+        </div>
       </div>
     </div>
   );

@@ -1,5 +1,6 @@
 import { Cloud, CloudOff, Clock, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { MEDIA_FILE_ACCEPT, SUPPORTED_FORMATS_LABEL } from '../lib/nextcloudClient';
 import type { CityColumn, MediaItem, PlaceItem } from '../types';
 import { MediaThumb } from './MediaThumb';
 import { StarRating } from './StarRating';
@@ -295,13 +296,13 @@ export function EditPlaceModal({
                   Foto &amp; Video ({place.media.length})
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Media baru otomatis dicadangkan ke Nextcloud saat server terhubung.
+                  Mendukung {SUPPORTED_FORMATS_LABEL} (maks. 50 MB).
                 </p>
               </div>
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*,video/*"
+                accept={MEDIA_FILE_ACCEPT}
                 multiple
                 className="hidden"
                 onChange={handleUpload}

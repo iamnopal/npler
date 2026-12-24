@@ -4,19 +4,144 @@ const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB per file
 
 const ALLOWED_IMAGE_MIMES = new Set([
   'image/jpeg',
+  'image/pjpeg',
   'image/png',
   'image/webp',
   'image/gif',
   'image/avif',
   'image/heic',
+  'image/heif',
+  'image/heic-sequence',
+  'image/heif-sequence',
+  'image/x-heic',
+  'image/x-heif',
+  'image/tiff',
+  'image/x-adobe-dng',
+  'image/x-canon-cr2',
+  'image/x-canon-cr3',
+  'image/x-nikon-nef',
+  'image/x-sony-arw',
+  'image/x-fuji-raf',
+  'image/x-olympus-orf',
+  'image/x-panasonic-rw2',
+  'image/x-panasonic-raw',
+  'image/x-pentax-pef',
+  'image/x-samsung-srw',
+  'image/x-dcraw',
 ]);
 
 const ALLOWED_VIDEO_MIMES = new Set([
   'video/mp4',
+  'application/mp4',
   'video/webm',
   'video/quicktime',
   'video/x-m4v',
+  'video/x-matroska',
+  'video/mkv',
+  'application/x-matroska',
+  'video/x-msvideo',
+  'video/avi',
+  'video/msvideo',
 ]);
+
+const IMAGE_EXT_TO_MIME: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  avif: 'image/avif',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  raw: 'image/x-dcraw',
+  dng: 'image/x-adobe-dng',
+  cr2: 'image/x-canon-cr2',
+  cr3: 'image/x-canon-cr3',
+  nef: 'image/x-nikon-nef',
+  arw: 'image/x-sony-arw',
+  raf: 'image/x-fuji-raf',
+  orf: 'image/x-olympus-orf',
+  rw2: 'image/x-panasonic-rw2',
+  pef: 'image/x-pentax-pef',
+  srw: 'image/x-samsung-srw',
+};
+
+const VIDEO_EXT_TO_MIME: Record<string, string> = {
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  mkv: 'video/x-matroska',
+  avi: 'video/x-msvideo',
+  webm: 'video/webm',
+  m4v: 'video/x-m4v',
+};
+
+const RAW_EXTENSIONS = new Set([
+  'raw',
+  'dng',
+  'cr2',
+  'cr3',
+  'nef',
+  'arw',
+  'raf',
+  'orf',
+  'rw2',
+  'pef',
+  'srw',
+]);
+
+export const SUPPORTED_FORMATS_LABEL =
+  'JPG, JPEG, PNG, HEIC/HEIF, RAW (DNG/CR2/CR3/NEF/ARW), MP4, MOV, MKV, AVI';
+
+export const MEDIA_FILE_ACCEPT = [
+  'image/*',
+  'video/*',
+  ...Object.keys(IMAGE_EXT_TO_MIME).map((ext) => `.${ext}`),
+  ...Object.keys(VIDEO_EXT_TO_MIME).map((ext) => `.${ext}`),
+].join(',');
+
+export function getFileExtension(filename: string): string {
+  const clean = filename.trim().split(/[?#]/)[0] || '';
+  const idx = clean.lastIndexOf('.');
+  if (idx <= 0 || idx === clean.length - 1) return '';
+  return clean.slice(idx + 1).toLowerCase();
+}
+
+export function isRawMedia(filename: string, mimeType = ''): boolean {
+  const ext = getFileExtension(filename);
+  if (RAW_EXTENSIONS.has(ext)) return true;
+  const mime = mimeType.toLowerCase();
+  return (
+    mime.includes('dng') ||
+    mime.includes('cr2') ||
+    mime.includes('cr3') ||
+    mime.includes('nef') ||
+    mime.includes('arw') ||
+    mime.includes('raf') ||
+    mime.includes('orf') ||
+    mime.includes('rw2') ||
+    mime.includes('pef') ||
+    mime.includes('srw') ||
+    mime.includes('dcraw') ||
+    mime === 'image/x-panasonic-raw'
+  );
+}
+
+export function getMediaFormatLabel(filename: string, mimeType = ''): string {
+  const ext = getFileExtension(filename);
+  if (ext) return ext.toUpperCase();
+  const mime = mimeType.toLowerCase();
+  if (mime.includes('heic')) return 'HEIC';
+  if (mime.includes('heif')) return 'HEIF';
+  if (mime.includes('matroska') || mime.includes('mkv')) return 'MKV';
+  if (mime.includes('msvideo') || mime.includes('avi')) return 'AVI';
+  if (mime.includes('quicktime')) return 'MOV';
+  if (mime.includes('mp4')) return 'MP4';
+  if (mime.includes('png')) return 'PNG';
+  if (mime.includes('jpeg')) return 'JPG';
+  if (mime.startsWith('video/')) return 'VIDEO';
+  if (isRawMedia(filename, mimeType)) return 'RAW';
+  return 'MEDIA';
+}
 
 export function getNextcloudProxyUrl(): string | null {
   const raw = (import.meta.env.VITE_NEXTCLOUD_PROXY_URL as string | undefined)?.trim();
@@ -30,17 +155,58 @@ export function isNextcloudProxyConfigured(): boolean {
 }
 
 export function validateMediaFile(file: File): { type: MediaType; mimeType: string } {
-  const isImage = ALLOWED_IMAGE_MIMES.has(file.type) || file.type.startsWith('image/');
-  const isVideo = ALLOWED_VIDEO_MIMES.has(file.type) || file.type.startsWith('video/');
+  const mime = (file.type || '').toLowerCase().trim();
+  const ext = getFileExtension(file.name);
+
+  if (
+    mime === 'image/svg+xml' ||
+    mime === 'text/html' ||
+    mime === 'application/xhtml+xml' ||
+    mime === 'text/javascript' ||
+    mime === 'application/javascript'
+  ) {
+    throw new Error(`Tipe file tidak didukung: ${file.name}.`);
+  }
+
+  const isKnownImageMime = ALLOWED_IMAGE_MIMES.has(mime);
+  const isKnownVideoMime = ALLOWED_VIDEO_MIMES.has(mime);
+  const extImageMime = IMAGE_EXT_TO_MIME[ext];
+  const extVideoMime = VIDEO_EXT_TO_MIME[ext];
+
+  const isImage = isKnownImageMime || Boolean(extImageMime);
+  const isVideo = isKnownVideoMime || Boolean(extVideoMime);
+
   if (!isImage && !isVideo) {
-    throw new Error(`Tipe file tidak didukung: ${file.name}. Gunakan foto atau video.`);
+    throw new Error(
+      `Format "${file.name}" belum didukung. Gunakan ${SUPPORTED_FORMATS_LABEL}.`
+    );
   }
   if (file.size > MAX_FILE_SIZE_BYTES) {
     throw new Error(`Ukuran file "${file.name}" melebihi batas 50 MB.`);
   }
+
+  const isGenericMime = !mime || mime === 'application/octet-stream';
+  if (extImageMime) {
+    return {
+      type: 'image',
+      mimeType: isGenericMime || mime.startsWith('video/') ? extImageMime : mime,
+    };
+  }
+  if (extVideoMime) {
+    return {
+      type: 'video',
+      mimeType: isGenericMime ? extVideoMime : mime,
+    };
+  }
+  if (isVideo && !isKnownImageMime) {
+    return {
+      type: 'video',
+      mimeType: isGenericMime ? 'video/mp4' : mime,
+    };
+  }
   return {
-    type: isVideo ? 'video' : 'image',
-    mimeType: file.type || (isVideo ? 'video/mp4' : 'image/jpeg'),
+    type: 'image',
+    mimeType: isGenericMime ? 'image/jpeg' : mime,
   };
 }
 

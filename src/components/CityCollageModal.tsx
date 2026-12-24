@@ -1,5 +1,6 @@
 import { Cloud, CloudOff, Clock, Images, Upload, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
+import { MEDIA_FILE_ACCEPT } from '../lib/nextcloudClient';
 import type { CityColumn, MediaType, PlaceItem } from '../types';
 import type { LightboxEntry } from './LightboxModal';
 import { MediaThumb } from './MediaThumb';
@@ -198,7 +199,7 @@ export function CityCollageModal({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*,video/*"
+                accept={MEDIA_FILE_ACCEPT}
                 multiple
                 className="hidden"
                 onChange={handleFilePick}

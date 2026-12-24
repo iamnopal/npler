@@ -46,6 +46,7 @@ import {
 import {
   deleteFileFromNextcloud,
   isNextcloudProxyConfigured,
+  MEDIA_FILE_ACCEPT,
   uploadFileToNextcloud,
 } from './lib/nextcloudClient';
 import type { CityColumn, TravelDatabase } from './types';
@@ -945,7 +946,7 @@ export default function App() {
                   <input
                     ref={quickAddFileRef}
                     type="file"
-                    accept="image/*,video/*"
+                    accept={MEDIA_FILE_ACCEPT}
                     multiple
                     className="hidden"
                     onChange={(e) => {
@@ -1357,7 +1358,7 @@ export default function App() {
                                     <span>{isUploadingHere ? 'Mengunggah...' : 'Foto/Video'}</span>
                                     <input
                                       type="file"
-                                      accept="image/*,video/*"
+                                      accept={MEDIA_FILE_ACCEPT}
                                       multiple
                                       disabled={isUploadingHere}
                                       className="hidden"

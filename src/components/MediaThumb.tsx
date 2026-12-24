@@ -1,5 +1,6 @@
-import { Image as ImageIcon, Play } from 'lucide-react';
-import { useState } from 'react';
+import { Film, Image as ImageIcon, Play } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { getMediaFormatLabel, isRawMedia } from '../lib/nextcloudClient';
 import type { MediaItem } from '../types';
 
 interface MediaThumbProps {
@@ -17,13 +18,26 @@ export function MediaThumb({
 }: MediaThumbProps) {
   const [broken, setBroken] = useState(false);
 
-  if (broken) {
+  useEffect(() => {
+    setBroken(false);
+  }, [item.id, item.url]);
+
+  const formatLabel = getMediaFormatLabel(item.originalName || item.filename, item.mimeType);
+  const rawImage = isRawMedia(item.originalName || item.filename, item.mimeType);
+
+  if (broken || rawImage) {
     return (
       <div
-        className={`flex flex-col items-center justify-center gap-1 bg-slate-100 text-slate-400 p-2 text-center ${className}`}
+        className={`flex flex-col items-center justify-center gap-1 bg-slate-100 text-slate-500 p-1.5 text-center ${className}`}
       >
-        <ImageIcon className="h-4 w-4 shrink-0" />
-        <span className="line-clamp-1 text-[10px] text-slate-500">{item.originalName}</span>
+        {item.type === 'video' ? (
+          <Film className="h-4 w-4 shrink-0 text-slate-400" />
+        ) : (
+          <ImageIcon className="h-4 w-4 shrink-0 text-slate-400" />
+        )}
+        <span className="font-mono text-[9px] font-semibold tracking-wider text-slate-700">
+          {formatLabel}
+        </span>
       </div>
     );
   }
